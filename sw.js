@@ -1,10 +1,11 @@
 // Service worker: makes REGISTRE EF installable as a full-screen standalone PWA and usable offline.
-const CACHE = 'registre-ef-cache-v12';
+const CACHE = 'registre-ef-cache-v13';
 const PRECACHE = [
   './',
   './index.html',
   './config.js',
   './styles.css',
+  './voice.js',
   './app.js',
   './manifest.webmanifest',
   './manifest.json',
@@ -63,6 +64,7 @@ self.addEventListener('fetch', (event) => {
     req.mode === 'navigate' ||
     url.pathname.endsWith('index.html') ||
     url.pathname.endsWith('config.js') ||
+    url.pathname.endsWith('voice.js') ||
     url.pathname.endsWith('app.js') ||
     url.pathname.endsWith('styles.css') ||
     url.pathname.endsWith('.webmanifest') ||

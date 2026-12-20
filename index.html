@@ -30,8 +30,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=7" />
-  <!-- Supabase Auth & Cloud Persistence (Same system as ARMYMAKER) -->
+  <link rel="stylesheet" href="styles.css?v=8" />
+  <!-- Supabase Auth & Cloud Persistence -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js?v=3"></script>
 </head>
@@ -39,42 +39,127 @@
 
   <!-- Full-Screen Document Workspace -->
   <main class="document-fullscreen">
-    <section class="sheet-card">
-      <!-- Top Header with Top-Left Gear (Grups, Alumnes & Compte) & Top-Right Accumulated Logo -->
-      <div class="sheet-header">
-        <button type="button" class="corner-icon-btn corner-top-left" id="btnOpenGroupsModal" title="Grups, Alumnes i Compte" aria-label="Grups, Alumnes i Compte">
+
+    <!-- =====================================================================
+         SCREEN 0: COURSES HOME (Shown every time the app opens fresh from 0)
+         ===================================================================== -->
+    <section class="courses-home-screen" id="coursesHomeView" style="display:none;">
+      <div class="courses-home-header">
+        <button type="button" class="corner-icon-btn corner-top-left" id="btnHomeOpenSettings" title="Configuració, Grups, Veu IA i Compte" aria-label="Configuració">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          <span class="corner-cloud-dot" id="cloudStatusDot"></span>
+          <span class="corner-cloud-dot" id="homeCloudStatusDot"></span>
         </button>
 
         <div class="sheet-title-wrapper">
           <img src="./icons/logo.png?v=4" class="sheet-header-logo" alt="Logo REGISTRE EF" />
-          <h2 class="sheet-title" id="sheetMainTitle">REGISTRE DIARI</h2>
+          <h1 class="sheet-title">ELS MEUS CURSOS</h1>
         </div>
 
-        <button type="button" class="corner-icon-btn corner-top-right" id="btnToggleViewMode" title="Canviar entre Registre Diari i Registre Acumulat" aria-label="Registre Acumulat">
+        <button type="button" class="corner-icon-btn corner-top-right" id="btnHomeQuickSync" title="Sincronitzar amb el núvol" aria-label="Sincronitzar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-            <line x1="8" y1="16" x2="8" y2="12"></line>
-            <line x1="12" y1="16" x2="12" y2="8"></line>
-            <line x1="16" y1="16" x2="16" y2="10"></line>
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <polyline points="1 20 1 14 7 14"></polyline>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
           </svg>
         </button>
       </div>
 
-      <!-- 1..35 Sessions Strip -->
-      <div class="sessions-strip-wrapper">
-        <div class="sessions-strip-header">Sessions</div>
+      <p class="courses-home-subtitle" id="coursesHomeSubtitle">Selecciona un grup per obrir el registre de la sessió.</p>
+
+      <div class="courses-grid" id="coursesGrid">
+        <!-- Populated dynamically with user's courses -->
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         SCREEN 1: ACTIVE COURSE WORKSPACE (Diari · Pràctica Motriu · Acumulat)
+         ===================================================================== -->
+    <section class="sheet-card" id="workspaceSheetView">
+      <!-- Symmetrical Minimalist Corner Header -->
+      <div class="sheet-header">
+        <div class="header-corner-group">
+          <button type="button" class="corner-icon-btn corner-top-left" id="btnBackToCourses" title="Tornar als meus cursos" aria-label="Tornar als meus cursos">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+          </button>
+
+          <button type="button" class="corner-icon-btn" id="btnOpenGroupsModal" title="Grups, Alumnes, Veu IA i Compte" aria-label="Grups, Alumnes i Compte">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span class="corner-cloud-dot" id="cloudStatusDot"></span>
+          </button>
+        </div>
+
+        <div class="sheet-title-wrapper" id="sheetTitleTapArea" title="Prem per tornar al Registre Diari">
+          <img src="./icons/logo.png?v=4" class="sheet-header-logo" alt="Logo REGISTRE EF" />
+          <h2 class="sheet-title" id="sheetMainTitle">REGISTRE DIARI</h2>
+        </div>
+
+        <div class="header-corner-group">
+          <button type="button" class="corner-icon-btn" id="btnTogglePracticeView" title="Obrir Pràctica Motriu" aria-label="Pràctica Motriu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="15" cy="4.5" r="2"></circle>
+              <path d="M10.5 21l1.5-5.5-2.5-2.5 3-4.5 2.5 2 3.5-1"></path>
+              <path d="M6.5 17.5l3-2"></path>
+              <path d="M14.5 14l2.5 7"></path>
+            </svg>
+          </button>
+
+          <button type="button" class="corner-icon-btn corner-top-right" id="btnToggleViewMode" title="Canviar entre Registre Diari i Registre Acumulat" aria-label="Registre Acumulat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+              <line x1="8" y1="16" x2="8" y2="12"></line>
+              <line x1="12" y1="16" x2="12" y2="8"></line>
+              <line x1="16" y1="16" x2="16" y2="10"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 1..35 Sessions Strip (Hidden in Practice view) -->
+      <div class="sessions-strip-wrapper" id="sessionsStripWrapper">
+        <div class="sessions-strip-header-row">
+          <span class="sessions-strip-header">Sessions</span>
+          <span class="daily-gesture-hint" id="dailyGestureHint">1 toc: 🔴 · doble toc ràpid: 🟢 · tocar marca: nota</span>
+        </div>
         <div class="sessions-strip" id="sessionsStripContainer" aria-label="Sessions de la 1 a la 35">
           <!-- Populated dynamically 1..35 -->
         </div>
       </div>
 
-      <!-- The Main Registre Table -->
-      <div class="table-scroll-container">
+      <!-- Real-Time 3-Bar Consolidation Chart (Shown in Acumulat view, updates live) -->
+      <div class="realtime-chart-card" id="realtimeChartCard" style="display:none;">
+        <div class="realtime-chart-top">
+          <div class="realtime-chart-title-group">
+            <span class="realtime-chart-label">Nivell consolidat per blocs</span>
+            <select id="chartTargetSelect" class="chart-target-select" aria-label="Selecciona grup o alumne per a la gràfica"></select>
+          </div>
+          <div class="realtime-chart-controls">
+            <label class="chart-draft-toggle" title="Inclou també les marques de la sessió actual sense finalitzar">
+              <input type="checkbox" id="chkIncludeLiveDraft" checked />
+              <span>Temps real</span>
+            </label>
+            <button type="button" class="chart-ranges-btn" id="btnOpenRangesFromChart" title="Configurar rangs objectius">
+              Rangs
+            </button>
+          </div>
+        </div>
+        <div class="three-bar-chart" id="realtimeThreeBarChart">
+          <!-- Populated dynamically with 3 live bars: Benestar · Actitud · Pràctica Motriu -->
+        </div>
+      </div>
+
+      <!-- Main Registre Table (Daily & Accumulated Views) -->
+      <div class="table-scroll-container" id="mainRegistreTableContainer">
         <table class="registre-table" id="registreTable">
           <thead>
             <tr>
@@ -107,22 +192,56 @@
         </table>
       </div>
 
-      <!-- Bottom Corner of Daily View: Esborrar sessió (only when viewing a green saved session) + Finalitzar sessió -->
-      <div class="sheet-footer-actions" id="dailyFooterActions">
-        <button type="button" class="btn btn-danger-outline btn-finalize-end" id="btnResetSavedSession" style="display:none;" title="Esborrar aquesta sessió guardada i deixar-la en blanc">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-          </svg>
-          <span>Deixar en blanc</span>
-        </button>
+      <!-- PRÀCTICA MOTRIU VIEW (3rd Block: Motor Practice Items 1-4 Levels) -->
+      <div class="practice-view-section" id="practiceViewSection" style="display:none;">
+        <div class="practice-toolbar">
+          <div class="practice-legend">
+            <span class="practice-legend-pill lv-1">1 Inicial</span>
+            <span class="practice-legend-pill lv-2">2 En procés</span>
+            <span class="practice-legend-pill lv-3">3 Avançat</span>
+            <span class="practice-legend-pill lv-4">4 Consolidat</span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btnAddPracticeItem">+ Nou ítem motriu</button>
+        </div>
 
-        <button type="button" class="btn btn-success btn-finalize-end" id="btnFinalizeSessionEnd">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12"></polyline>
-          </svg>
-          <span id="finalizeBtnEndText">Finalitzar sessió</span>
-        </button>
+        <div class="practice-table-scroll" id="practiceTableContainer">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+
+      <!-- Bottom Corner of Daily View: Voice Command + Reset + Finalitzar sessió -->
+      <div class="sheet-footer-actions" id="dailyFooterActions">
+        <div class="footer-voice-slot">
+          <button type="button" class="btn btn-voice-inline" id="btnVoiceCommandMain" title="Enviar ordre per veu (ex: Marc es riu de Pau)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+            <span id="btnVoiceCommandLabel">Ordre per veu</span>
+          </button>
+          <button type="button" class="btn btn-outline btn-sm voice-queue-pill" id="btnVoiceOfflineQueue" style="display:none;" title="Processar àudios guardats sense connexió">
+            <span id="voiceQueueCount">0</span> pendents
+          </button>
+        </div>
+
+        <div class="footer-right-slot">
+          <button type="button" class="btn btn-danger-outline btn-finalize-end" id="btnResetSavedSession" style="display:none;" title="Esborrar aquesta sessió guardada i deixar-la en blanc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+            <span>Deixar en blanc</span>
+          </button>
+
+          <button type="button" class="btn btn-success btn-finalize-end" id="btnFinalizeSessionEnd">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span id="finalizeBtnEndText">Finalitzar sessió</span>
+          </button>
+        </div>
       </div>
 
       <!-- Bottom Corner of Accumulated View: Exportar PDF -->
@@ -137,10 +256,41 @@
           <span>Exportar PDF</span>
         </button>
       </div>
+
+      <!-- Bottom Corner of Practice View -->
+      <div class="sheet-footer-actions" id="practiceFooterActions" style="display:none;">
+        <button type="button" class="btn btn-voice-inline" id="btnVoiceCommandPractice" title="Valorar Pràctica Motriu per veu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+            <line x1="12" y1="19" x2="12" y2="23"></line>
+            <line x1="8" y1="23" x2="16" y2="23"></line>
+          </svg>
+          <span>Valorar per veu</span>
+        </button>
+        <button type="button" class="btn btn-outline btn-finalize-end" id="btnPracticeToAccum">
+          Veure Gràfica (3 barres) &rarr;
+        </button>
+      </div>
     </section>
   </main>
 
-  <!-- MODAL 0: Note / Observation for a Painted Cell in Daily View (Opened on 2nd tap) -->
+  <!-- Floating Live Recording Banner (Appears while recording a voice command) -->
+  <div class="voice-recording-banner" id="voiceRecordingBanner" aria-live="polite" style="display:none;">
+    <div class="voice-rec-left">
+      <span class="voice-rec-pulse"></span>
+      <div class="voice-rec-info">
+        <div class="voice-rec-title" id="voiceRecStatusTitle">Escoltant ordre... <span id="voiceRecTimer">0:00</span></div>
+        <div class="voice-rec-preview" id="voiceRecLiveText">Ex: "Marc es riu de Pau" o "Falten Hugo i Lucía"</div>
+      </div>
+    </div>
+    <div class="voice-rec-actions">
+      <button type="button" class="btn btn-outline btn-sm" id="btnVoiceRecCancel">Cancel·lar</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btnVoiceRecSend">Enviar</button>
+    </div>
+  </div>
+
+  <!-- MODAL 0: Note / Observation + Audio Dictation + Red/Green Toggle (Opened on tapping a marked cell) -->
   <div class="modal-backdrop" id="modalCellNote" aria-hidden="true">
     <div class="modal-card modal-sm">
       <div class="modal-header">
@@ -149,9 +299,31 @@
       </div>
       <div class="modal-body">
         <p id="cellNoteModalSubtitle" style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.65rem; font-weight:600;"></p>
+
+        <!-- Red / Green Mark Type Switcher -->
+        <div class="mark-type-switcher" role="group" aria-label="Tipus de marca">
+          <button type="button" class="mark-type-btn neg active" id="btnNoteTypeNeg">
+            <span class="dot-ind neg"></span> Punt roig (negatiu)
+          </button>
+          <button type="button" class="mark-type-btn pos" id="btnNoteTypePos">
+            <span class="dot-ind pos"></span> Punt verd (positiu)
+          </button>
+        </div>
+
         <div class="form-group" style="margin-bottom:0;">
-          <label for="cellNoteTextarea">Nota o observació (opcional):</label>
-          <textarea id="cellNoteTextarea" class="form-textarea" rows="3" placeholder="Escriu aquí qualsevol detall o observació..."></textarea>
+          <div class="note-label-row">
+            <label for="cellNoteTextarea" style="margin-bottom:0;">Nota o observació:</label>
+            <button type="button" class="btn btn-voice-mini" id="btnDictateCellNote" title="Gravar àudio i transcriure automàticament">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="23"></line>
+              </svg>
+              <span id="btnDictateCellNoteText">Dictar àudio</span>
+            </button>
+          </div>
+          <div id="cellNoteAudioStatus" class="note-audio-status" style="display:none;"></div>
+          <textarea id="cellNoteTextarea" class="form-textarea" rows="3" placeholder="Escriu o prem 'Dictar àudio' per transcriure el que ha ocorregut..."></textarea>
         </div>
       </div>
       <div class="modal-footer" style="justify-content:space-between;">
@@ -164,7 +336,7 @@
     </div>
   </div>
 
-  <!-- MODAL 1: Cell Detail in Acumulat (Shows Dates & Notes) -->
+  <!-- MODAL 1: Cell Detail in Acumulat (Shows Dates, Red/Green & Notes) -->
   <div class="modal-backdrop" id="modalCellDetail" aria-hidden="true">
     <div class="modal-card">
       <div class="modal-header">
@@ -180,7 +352,7 @@
     </div>
   </div>
 
-  <!-- MODAL 2: Fitxa Completa de l'Alumne (In Acumulat view when clicking a student name) -->
+  <!-- MODAL 2: Fitxa Completa de l'Alumne (With Live 3-Bar Chart + Details) -->
   <div class="modal-backdrop" id="modalStudentProfile" aria-hidden="true">
     <div class="modal-card modal-lg">
       <div class="modal-header">
@@ -196,85 +368,218 @@
     </div>
   </div>
 
-  <!-- MODAL 3: Gestió de Grups, Alumnes i Compte (Opened directly from the top-left gear button) -->
+  <!-- MODAL 3: Configuració General (Grups i Alumnes · Veu IA · Rangs Objectius · Còpia) -->
   <div class="modal-backdrop" id="modalGroups" aria-hidden="true">
     <div class="modal-card modal-lg">
       <div class="modal-header">
-        <h3>Grups i Alumnes</h3>
+        <h3>Configuració i Grups</h3>
         <button type="button" class="modal-close-btn" data-close-modal="modalGroups">&times;</button>
       </div>
+
+      <!-- Clean Modal Sub-Navigation Tabs -->
+      <div class="settings-tabs" role="tablist">
+        <button type="button" class="settings-tab active" data-settings-tab="groups">Grups i Alumnes</button>
+        <button type="button" class="settings-tab" data-settings-tab="voice">Assistent de Veu</button>
+        <button type="button" class="settings-tab" data-settings-tab="ranges">Rangs d'Avaluació</button>
+        <button type="button" class="settings-tab" data-settings-tab="backup">Seguretat</button>
+      </div>
+
       <div class="modal-body">
-        <!-- Supabase Account & Auto-Sync Bar (Same auth system as ARMYMAKER) -->
-        <div class="account-sync-bar" id="accountSyncBar">
-          <div class="account-sync-info">
-            <span class="account-status-dot" id="accountModalDot"></span>
+        <!-- TAB 1: GRUPS I ALUMNES + COMPTE SUPABASE -->
+        <div class="settings-tab-panel active" id="settingsPanelGroups">
+          <div class="account-sync-bar" id="accountSyncBar">
+            <div class="account-sync-info">
+              <span class="account-status-dot" id="accountModalDot"></span>
+              <div>
+                <div class="account-sync-title" id="accountSyncTitle">Sense sessió iniciada</div>
+                <div class="account-sync-subtitle" id="accountSyncSubtitle">Inicia sessió per guardar i sincronitzar els teus grups i registres entre dispositius</div>
+              </div>
+            </div>
+            <div class="account-sync-actions" id="accountSyncActions">
+              <button type="button" class="btn btn-primary btn-sm" id="btnOpenAuthModal">Iniciar sessió</button>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:0.75rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:1.15rem; padding-bottom:1rem; border-bottom:1px solid var(--border-light);">
+            <div style="flex:1; min-width:180px;">
+              <label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:0.3rem;">Grup seleccionat per editar:</label>
+              <select id="manageGroupSelect" class="form-select"></select>
+            </div>
+            <button type="button" class="btn btn-outline" id="btnRenameGroup">Canviar nom</button>
+            <button type="button" class="btn btn-danger-ghost" id="btnDeleteGroup">Eliminar grup</button>
+          </div>
+
+          <div style="background:var(--bg-subtle); border:1px solid var(--border-light); border-radius:var(--radius-md); padding:0.85rem; margin-bottom:1.15rem;">
+            <label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:0.4rem;">Crear un nou grup / curs:</label>
+            <div style="display:flex; gap:0.5rem;">
+              <input type="text" id="newGroupNameInput" class="form-input" placeholder="Ex: 1r ESO A, 5è Primària B, 6è A..." />
+              <button type="button" class="btn btn-primary" id="btnCreateGroup">+ Crear Grup</button>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:1rem; margin-bottom:0.5rem;">
             <div>
-              <div class="account-sync-title" id="accountSyncTitle">Sense sessió iniciada</div>
-              <div class="account-sync-subtitle" id="accountSyncSubtitle">Inicia sessió per guardar i sincronitzar els teus grups i registres entre dispositius</div>
+              <div class="form-group">
+                <label for="singleStudentInput">Afegir alumne individualment:</label>
+                <div style="display:flex; gap:0.4rem;">
+                  <input type="text" id="singleStudentInput" class="form-input" placeholder="Nom i Cognoms (ex: Marc Alberich Puig)..." />
+                  <button type="button" class="btn btn-primary" id="btnAddSingleStudent">Afegir</button>
+                </div>
+              </div>
+
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="bulkStudentsTextarea">O enganxar llista d'alumnes (un per línia):</label>
+                <textarea id="bulkStudentsTextarea" class="form-textarea" rows="5" placeholder="Enganxa aquí la llista des d'Excel o Esfer@ (un alumne per fila)..."></textarea>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem;">
+                  <button type="button" class="btn btn-outline btn-sm" id="btnSortStudentsAlpha">Ordenar A-Z</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="btnAddBulkStudents">+ Afegir llista</button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label style="display:block; font-size:0.82rem; font-weight:700; margin-bottom:0.35rem;">
+                Alumnes del grup (<span id="manageStudentCount">0</span>):
+              </label>
+              <div class="student-manage-list" id="manageStudentsList">
+                <!-- Populated dynamically -->
+              </div>
             </div>
           </div>
-          <div class="account-sync-actions" id="accountSyncActions">
-            <button type="button" class="btn btn-primary btn-sm" id="btnOpenAuthModal">Iniciar sessió</button>
-          </div>
         </div>
 
-        <!-- Group Selection / Creation Row -->
-        <div style="display:flex; gap:0.75rem; align-items:flex-end; flex-wrap:wrap; margin-bottom:1.15rem; padding-bottom:1rem; border-bottom:1px solid var(--border-light);">
-          <div style="flex:1; min-width:180px;">
-            <label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:0.3rem;">Grup seleccionat per editar:</label>
-            <select id="manageGroupSelect" class="form-select"></select>
+        <!-- TAB 2: ASSISTENT DE VEU & IA -->
+        <div class="settings-tab-panel" id="settingsPanelVoice" style="display:none;">
+          <div class="info-callout">
+            <strong>Com funciona l'Assistent de Veu:</strong> Prem <em>Ordre per veu</em> a la classe i parla normalment (ex: <em>"Marc s'ha rigut de Pau"</em>, <em>"Falten Hugo i Lucía"</em> o <em>"Verd a Sofia per ajudar a recollir"</em>). Les dades dels alumnes s'anonimitzen (nom + inicial) abans d'enviar-se a la IA.
           </div>
-          <button type="button" class="btn btn-outline" id="btnRenameGroup">Canviar nom</button>
-          <button type="button" class="btn btn-danger-ghost" id="btnDeleteGroup">Eliminar grup</button>
-        </div>
 
-        <!-- Create New Group Box -->
-        <div style="background:var(--bg-subtle); border:1px solid var(--border-light); border-radius:var(--radius-md); padding:0.85rem; margin-bottom:1.15rem;">
-          <label style="display:block; font-size:0.8rem; font-weight:700; margin-bottom:0.4rem;">Crear un nou grup / curs:</label>
-          <div style="display:flex; gap:0.5rem;">
-            <input type="text" id="newGroupNameInput" class="form-input" placeholder="Ex: 1r ESO A, 5è Primària B, 6è A..." />
-            <button type="button" class="btn btn-primary" id="btnCreateGroup">+ Crear Grup</button>
+          <div class="form-group">
+            <label for="voiceProviderSelect">Motor de reconeixement:</label>
+            <select id="voiceProviderSelect" class="form-select">
+              <option value="auto">Automàtic (IA si està configurada · sinó Mode Local gratuït)</option>
+              <option value="gemini">Gemini 2.5 Flash directe (amb clau API al dispositiu)</option>
+              <option value="edge">Supabase Edge Function (voice-command al teu servidor)</option>
+              <option value="local">Mode Local gratuït (Dictat del navegador + regles VA/ES)</option>
+            </select>
           </div>
-        </div>
 
-        <!-- Add Students to Active Group -->
-        <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap:1rem; margin-bottom:0.5rem;">
-          <div>
+          <div class="form-group">
+            <label for="voiceGeminiKeyInput">Clau API de Google AI Studio / Gemini (opcional — es guarda NOMÉS en aquest dispositiu):</label>
+            <input type="password" id="voiceGeminiKeyInput" class="form-input" autocomplete="off" placeholder="AIzaSy... (deixa-ho buit per usar el Mode Local gratuït)" />
+            <small class="form-help">Amb Gemini 2.5 Flash l'àudio s'entén directament fins i tot amb soroll de pati, mesclant valencià/castellà, i guarda cua offline si perds cobertura.</small>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
             <div class="form-group">
-              <label for="singleStudentInput">Afegir alumne individualment:</label>
-              <div style="display:flex; gap:0.4rem;">
-                <input type="text" id="singleStudentInput" class="form-input" placeholder="Nom i Cognoms (ex: Marc Alberich Puig)..." />
-                <button type="button" class="btn btn-primary" id="btnAddSingleStudent">Afegir</button>
-              </div>
+              <label for="voiceLangSelect">Idioma principal del dictat:</label>
+              <select id="voiceLangSelect" class="form-select">
+                <option value="ca-ES">Valencià / Català (ca-ES)</option>
+                <option value="es-ES">Castellà (es-ES)</option>
+              </select>
             </div>
 
-            <div class="form-group" style="margin-bottom:0;">
-              <label for="bulkStudentsTextarea">O enganxar llista d'alumnes (un per línia):</label>
-              <textarea id="bulkStudentsTextarea" class="form-textarea" rows="5" placeholder="Enganxa aquí la llista des d'Excel o Esfer@ (un alumne per fila)..."></textarea>
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-top:0.4rem;">
-                <button type="button" class="btn btn-outline btn-sm" id="btnSortStudentsAlpha">Ordenar A-Z</button>
-                <button type="button" class="btn btn-primary btn-sm" id="btnAddBulkStudents">+ Afegir llista</button>
-              </div>
+            <div class="form-group" style="display:flex; flex-direction:column; justify-content:center;">
+              <label class="checkbox-inline-label">
+                <input type="checkbox" id="voiceAutoApplyChk" />
+                <span>Aplicar automàticament sense confirmar (amb botó Desfer 6s)</span>
+              </label>
             </div>
           </div>
 
-          <div>
-            <label style="display:block; font-size:0.82rem; font-weight:700; margin-bottom:0.35rem;">
-              Alumnes del grup (<span id="manageStudentCount">0</span>):
-            </label>
-            <div class="student-manage-list" id="manageStudentsList">
-              <!-- Populated dynamically -->
+          <div class="form-group" style="padding-top:0.65rem; border-top:1px solid var(--border-light);">
+            <label for="voiceTestTextInput">Provar una ordre escrita ara mateix (per al curs actiu):</label>
+            <div style="display:flex; gap:0.45rem;">
+              <input type="text" id="voiceTestTextInput" class="form-input" placeholder='Ex: "Marc es riu de Pau i Sofia ha ajudat a recollir"' />
+              <button type="button" class="btn btn-outline" id="btnTestVoiceCommand">Provar</button>
             </div>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnSaveVoiceSettings">Guardar configuració de veu</button>
+          </div>
+        </div>
+
+        <!-- TAB 3: RANGS OBJECTIUS D'AVALUACIÓ -->
+        <div class="settings-tab-panel" id="settingsPanelRanges" style="display:none;">
+          <div class="info-callout">
+            <strong>Rangs objectius per a la gràfica de 3 barres:</strong> Defineix quantes accions negatives netes (punts rojos menys la compensació dels punts verds) determinen cada nivell de consolidació en <strong>Benestar Personal</strong> i <strong>Actitud i Participació</strong>.
+          </div>
+
+          <div class="ranges-grid">
+            <div class="ranges-block-card benestar">
+              <h4>Benestar Personal</h4>
+              <div class="range-row">
+                <label>Consolidat (fins a X rojos):</label>
+                <input type="number" id="rngBenConsolidat" class="form-input range-num-input" min="0" max="30" step="1" />
+              </div>
+              <div class="range-row">
+                <label>Avançat (fins a X rojos):</label>
+                <input type="number" id="rngBenAvancat" class="form-input range-num-input" min="1" max="40" step="1" />
+              </div>
+              <div class="range-row">
+                <label>En procés (fins a X rojos):</label>
+                <input type="number" id="rngBenEnProces" class="form-input range-num-input" min="2" max="60" step="1" />
+              </div>
+              <small class="form-help">Més del límit "En procés" → Nivell Inicial.</small>
+            </div>
+
+            <div class="ranges-block-card actitud">
+              <h4>Actitud i Participació</h4>
+              <div class="range-row">
+                <label>Consolidat (fins a X rojos):</label>
+                <input type="number" id="rngActConsolidat" class="form-input range-num-input" min="0" max="30" step="1" />
+              </div>
+              <div class="range-row">
+                <label>Avançat (fins a X rojos):</label>
+                <input type="number" id="rngActAvancat" class="form-input range-num-input" min="1" max="40" step="1" />
+              </div>
+              <div class="range-row">
+                <label>En procés (fins a X rojos):</label>
+                <input type="number" id="rngActEnProces" class="form-input range-num-input" min="2" max="60" step="1" />
+              </div>
+              <small class="form-help">Més del límit "En procés" → Nivell Inicial.</small>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top:0.85rem;">
+            <label for="rngPosWeightSelect">Compensació de cada punt verd (positiu):</label>
+            <select id="rngPosWeightSelect" class="form-select">
+              <option value="1">1 punt verd compensa 1 punt roig (recomanat)</option>
+              <option value="0.5">1 punt verd compensa 0,5 punts rojos (2 verds = 1 roig)</option>
+              <option value="1.5">1 punt verd compensa 1,5 punts rojos</option>
+              <option value="0">No compensa rojos (només compta com a registre positiu)</option>
+            </select>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnResetEvalRanges">Valors per defecte</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnSaveEvalRanges">Guardar rangs i actualitzar gràfiques</button>
+          </div>
+        </div>
+
+        <!-- TAB 4: CÒPIA DE SEGURETAT -->
+        <div class="settings-tab-panel" id="settingsPanelBackup" style="display:none;">
+          <div class="info-callout">
+            <strong>Protecció dels teus registres:</strong> Tots els teus grups, sessions, marques i pràctica motriu es guarden al dispositiu i es sincronitzen amb Supabase. Pots descarregar una còpia de seguretat completa en JSON quan vulgues.
+          </div>
+          <div style="display:flex; gap:0.65rem; flex-wrap:wrap; margin-top:0.75rem;">
+            <button type="button" class="btn btn-primary" id="btnExportBackupJson">Descarregar còpia JSON</button>
+            <label class="btn btn-outline" style="cursor:pointer;">
+              Restaurar còpia JSON
+              <input type="file" id="inputImportBackupJson" accept="application/json,.json" style="display:none;" />
+            </label>
           </div>
         </div>
       </div>
+
       <div class="modal-footer">
         <button type="button" class="btn btn-primary" data-close-modal="modalGroups">Fet</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL 4: Auth Modal (Sign In / Create Account / Reset Password via Supabase, same as ARMYMAKER) -->
+  <!-- MODAL 4: Auth Modal (Sign In / Create Account / Reset Password via Supabase) -->
   <div class="modal-backdrop" id="modalAuth" aria-hidden="true">
     <div class="modal-card modal-sm">
       <div class="modal-header">
@@ -326,9 +631,65 @@
     </div>
   </div>
 
+  <!-- MODAL 6: Voice Command Review & Confirmation -->
+  <div class="modal-backdrop" id="modalVoiceReview" aria-hidden="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="voiceReviewTitle">Ordres detectades per veu</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="modalVoiceReview">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="voice-transcript-box" id="voiceReviewTranscriptBox">
+          <span class="voice-transcript-tag">Àudio escoltat:</span>
+          <p id="voiceReviewTranscriptText"></p>
+        </div>
+        <div id="voiceReviewActionsList" class="voice-actions-list">
+          <!-- Populated dynamically with editable action cards -->
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" class="btn btn-outline btn-sm" data-close-modal="modalVoiceReview">Descartar</button>
+        <button type="button" class="btn btn-success" id="btnApplyVoiceActions">
+          ✓ Aplicar accions
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: Pràctica Motriu Cell Detail & Note (Long-press or edit) -->
+  <div class="modal-backdrop" id="modalPracticeCell" aria-hidden="true">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h3 id="practiceCellModalTitle">Pràctica Motriu</h3>
+        <button type="button" class="modal-close-btn" data-close-modal="modalPracticeCell">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="practiceCellModalSubtitle" style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.75rem; font-weight:600;"></p>
+        <div class="practice-level-picker" id="practiceLevelPicker">
+          <button type="button" class="practice-lv-pick lv-1" data-pick-lv="1"><strong>1</strong><span>Inicial</span></button>
+          <button type="button" class="practice-lv-pick lv-2" data-pick-lv="2"><strong>2</strong><span>En procés</span></button>
+          <button type="button" class="practice-lv-pick lv-3" data-pick-lv="3"><strong>3</strong><span>Avançat</span></button>
+          <button type="button" class="practice-lv-pick lv-4" data-pick-lv="4"><strong>4</strong><span>Consolidat</span></button>
+        </div>
+        <div class="form-group" style="margin-top:0.85rem; margin-bottom:0;">
+          <label for="practiceCellNoteInput">Observació (opcional):</label>
+          <textarea id="practiceCellNoteInput" class="form-textarea" rows="2" placeholder="Detall o observació motriu..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between;">
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="btnClearPracticeCell">Deixar buit</button>
+        <div style="display:flex; gap:0.5rem;">
+          <button type="button" class="btn btn-outline btn-sm" data-close-modal="modalPracticeCell">Cancel·lar</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSavePracticeCell">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="app.js?v=4"></script>
+  <script src="voice.js?v=1"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
