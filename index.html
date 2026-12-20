@@ -30,7 +30,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
   <!-- Supabase Auth & Cloud Persistence -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js?v=3"></script>
@@ -70,15 +70,15 @@
       <p class="courses-home-subtitle" id="coursesHomeSubtitle">Selecciona un grup per obrir el registre de la sessió.</p>
 
       <div class="courses-grid" id="coursesGrid">
-        <!-- Populated dynamically with user's courses -->
+        <!-- Populated dynamically with all user courses -->
       </div>
     </section>
 
     <!-- =====================================================================
-         SCREEN 1: ACTIVE COURSE WORKSPACE (Diari · Pràctica Motriu · Acumulat)
+         SCREEN 1: ACTIVE COURSE WORKSPACE (Registre Diari & Registre Acumulat)
          ===================================================================== -->
     <section class="sheet-card" id="workspaceSheetView">
-      <!-- Symmetrical Minimalist Corner Header -->
+      <!-- Minimalist Corner Header -->
       <div class="sheet-header">
         <div class="header-corner-group">
           <button type="button" class="corner-icon-btn corner-top-left" id="btnBackToCourses" title="Tornar als meus cursos" aria-label="Tornar als meus cursos">
@@ -99,62 +99,26 @@
           </button>
         </div>
 
-        <div class="sheet-title-wrapper" id="sheetTitleTapArea" title="Prem per tornar al Registre Diari">
+        <div class="sheet-title-wrapper" id="sheetTitleTapArea">
           <img src="./icons/logo.png?v=4" class="sheet-header-logo" alt="Logo REGISTRE EF" />
           <h2 class="sheet-title" id="sheetMainTitle">REGISTRE DIARI</h2>
         </div>
 
-        <div class="header-corner-group">
-          <button type="button" class="corner-icon-btn" id="btnTogglePracticeView" title="Obrir Pràctica Motriu" aria-label="Pràctica Motriu">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="15" cy="4.5" r="2"></circle>
-              <path d="M10.5 21l1.5-5.5-2.5-2.5 3-4.5 2.5 2 3.5-1"></path>
-              <path d="M6.5 17.5l3-2"></path>
-              <path d="M14.5 14l2.5 7"></path>
-            </svg>
-          </button>
-
-          <button type="button" class="corner-icon-btn corner-top-right" id="btnToggleViewMode" title="Canviar entre Registre Diari i Registre Acumulat" aria-label="Registre Acumulat">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-              <line x1="8" y1="16" x2="8" y2="12"></line>
-              <line x1="12" y1="16" x2="12" y2="8"></line>
-              <line x1="16" y1="16" x2="16" y2="10"></line>
-            </svg>
-          </button>
-        </div>
+        <button type="button" class="corner-icon-btn corner-top-right" id="btnToggleViewMode" title="Canviar entre Registre Diari i Registre Acumulat" aria-label="Registre Acumulat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <line x1="8" y1="16" x2="8" y2="12"></line>
+            <line x1="12" y1="16" x2="12" y2="8"></line>
+            <line x1="16" y1="16" x2="16" y2="10"></line>
+          </svg>
+        </button>
       </div>
 
-      <!-- 1..35 Sessions Strip (Hidden in Practice view) -->
+      <!-- 1..35 Sessions Strip -->
       <div class="sessions-strip-wrapper" id="sessionsStripWrapper">
-        <div class="sessions-strip-header-row">
-          <span class="sessions-strip-header">Sessions</span>
-          <span class="daily-gesture-hint" id="dailyGestureHint">1 toc: 🔴 · doble toc ràpid: 🟢 · tocar marca: nota</span>
-        </div>
+        <div class="sessions-strip-header">Sessions</div>
         <div class="sessions-strip" id="sessionsStripContainer" aria-label="Sessions de la 1 a la 35">
           <!-- Populated dynamically 1..35 -->
-        </div>
-      </div>
-
-      <!-- Real-Time 3-Bar Consolidation Chart (Shown in Acumulat view, updates live) -->
-      <div class="realtime-chart-card" id="realtimeChartCard" style="display:none;">
-        <div class="realtime-chart-top">
-          <div class="realtime-chart-title-group">
-            <span class="realtime-chart-label">Nivell consolidat per blocs</span>
-            <select id="chartTargetSelect" class="chart-target-select" aria-label="Selecciona grup o alumne per a la gràfica"></select>
-          </div>
-          <div class="realtime-chart-controls">
-            <label class="chart-draft-toggle" title="Inclou també les marques de la sessió actual sense finalitzar">
-              <input type="checkbox" id="chkIncludeLiveDraft" checked />
-              <span>Temps real</span>
-            </label>
-            <button type="button" class="chart-ranges-btn" id="btnOpenRangesFromChart" title="Configurar rangs objectius">
-              Rangs
-            </button>
-          </div>
-        </div>
-        <div class="three-bar-chart" id="realtimeThreeBarChart">
-          <!-- Populated dynamically with 3 live bars: Benestar · Actitud · Pràctica Motriu -->
         </div>
       </div>
 
@@ -190,23 +154,6 @@
             <!-- Dynamically populated student rows -->
           </tbody>
         </table>
-      </div>
-
-      <!-- PRÀCTICA MOTRIU VIEW (3rd Block: Motor Practice Items 1-4 Levels) -->
-      <div class="practice-view-section" id="practiceViewSection" style="display:none;">
-        <div class="practice-toolbar">
-          <div class="practice-legend">
-            <span class="practice-legend-pill lv-1">1 Inicial</span>
-            <span class="practice-legend-pill lv-2">2 En procés</span>
-            <span class="practice-legend-pill lv-3">3 Avançat</span>
-            <span class="practice-legend-pill lv-4">4 Consolidat</span>
-          </div>
-          <button type="button" class="btn btn-primary btn-sm" id="btnAddPracticeItem">+ Nou ítem motriu</button>
-        </div>
-
-        <div class="practice-table-scroll" id="practiceTableContainer">
-          <!-- Populated dynamically -->
-        </div>
       </div>
 
       <!-- Bottom Corner of Daily View: Voice Command + Reset + Finalitzar sessió -->
@@ -256,22 +203,6 @@
           <span>Exportar PDF</span>
         </button>
       </div>
-
-      <!-- Bottom Corner of Practice View -->
-      <div class="sheet-footer-actions" id="practiceFooterActions" style="display:none;">
-        <button type="button" class="btn btn-voice-inline" id="btnVoiceCommandPractice" title="Valorar Pràctica Motriu per veu">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-            <line x1="12" y1="19" x2="12" y2="23"></line>
-            <line x1="8" y1="23" x2="16" y2="23"></line>
-          </svg>
-          <span>Valorar per veu</span>
-        </button>
-        <button type="button" class="btn btn-outline btn-finalize-end" id="btnPracticeToAccum">
-          Veure Gràfica (3 barres) &rarr;
-        </button>
-      </div>
     </section>
   </main>
 
@@ -290,7 +221,7 @@
     </div>
   </div>
 
-  <!-- MODAL 0: Note / Observation + Audio Dictation + Red/Green Toggle (Opened on tapping a marked cell) -->
+  <!-- MODAL 0: Note / Observation + Audio Dictation + Red/Green Toggle -->
   <div class="modal-backdrop" id="modalCellNote" aria-hidden="true">
     <div class="modal-card modal-sm">
       <div class="modal-header">
@@ -352,7 +283,7 @@
     </div>
   </div>
 
-  <!-- MODAL 2: Fitxa Completa de l'Alumne (With Live 3-Bar Chart + Details) -->
+  <!-- MODAL 2: Fitxa Completa de l'Alumne (In Acumulat view when clicking a student name) -->
   <div class="modal-backdrop" id="modalStudentProfile" aria-hidden="true">
     <div class="modal-card modal-lg">
       <div class="modal-header">
@@ -368,7 +299,7 @@
     </div>
   </div>
 
-  <!-- MODAL 3: Configuració General (Grups i Alumnes · Veu IA · Rangs Objectius · Còpia) -->
+  <!-- MODAL 3: Configuració General (Grups i Alumnes · Assistent de Veu · Seguretat) -->
   <div class="modal-backdrop" id="modalGroups" aria-hidden="true">
     <div class="modal-card modal-lg">
       <div class="modal-header">
@@ -380,7 +311,6 @@
       <div class="settings-tabs" role="tablist">
         <button type="button" class="settings-tab active" data-settings-tab="groups">Grups i Alumnes</button>
         <button type="button" class="settings-tab" data-settings-tab="voice">Assistent de Veu</button>
-        <button type="button" class="settings-tab" data-settings-tab="ranges">Rangs d'Avaluació</button>
         <button type="button" class="settings-tab" data-settings-tab="backup">Seguretat</button>
       </div>
 
@@ -500,68 +430,10 @@
           </div>
         </div>
 
-        <!-- TAB 3: RANGS OBJECTIUS D'AVALUACIÓ -->
-        <div class="settings-tab-panel" id="settingsPanelRanges" style="display:none;">
-          <div class="info-callout">
-            <strong>Rangs objectius per a la gràfica de 3 barres:</strong> Defineix quantes accions negatives netes (punts rojos menys la compensació dels punts verds) determinen cada nivell de consolidació en <strong>Benestar Personal</strong> i <strong>Actitud i Participació</strong>.
-          </div>
-
-          <div class="ranges-grid">
-            <div class="ranges-block-card benestar">
-              <h4>Benestar Personal</h4>
-              <div class="range-row">
-                <label>Consolidat (fins a X rojos):</label>
-                <input type="number" id="rngBenConsolidat" class="form-input range-num-input" min="0" max="30" step="1" />
-              </div>
-              <div class="range-row">
-                <label>Avançat (fins a X rojos):</label>
-                <input type="number" id="rngBenAvancat" class="form-input range-num-input" min="1" max="40" step="1" />
-              </div>
-              <div class="range-row">
-                <label>En procés (fins a X rojos):</label>
-                <input type="number" id="rngBenEnProces" class="form-input range-num-input" min="2" max="60" step="1" />
-              </div>
-              <small class="form-help">Més del límit "En procés" → Nivell Inicial.</small>
-            </div>
-
-            <div class="ranges-block-card actitud">
-              <h4>Actitud i Participació</h4>
-              <div class="range-row">
-                <label>Consolidat (fins a X rojos):</label>
-                <input type="number" id="rngActConsolidat" class="form-input range-num-input" min="0" max="30" step="1" />
-              </div>
-              <div class="range-row">
-                <label>Avançat (fins a X rojos):</label>
-                <input type="number" id="rngActAvancat" class="form-input range-num-input" min="1" max="40" step="1" />
-              </div>
-              <div class="range-row">
-                <label>En procés (fins a X rojos):</label>
-                <input type="number" id="rngActEnProces" class="form-input range-num-input" min="2" max="60" step="1" />
-              </div>
-              <small class="form-help">Més del límit "En procés" → Nivell Inicial.</small>
-            </div>
-          </div>
-
-          <div class="form-group" style="margin-top:0.85rem;">
-            <label for="rngPosWeightSelect">Compensació de cada punt verd (positiu):</label>
-            <select id="rngPosWeightSelect" class="form-select">
-              <option value="1">1 punt verd compensa 1 punt roig (recomanat)</option>
-              <option value="0.5">1 punt verd compensa 0,5 punts rojos (2 verds = 1 roig)</option>
-              <option value="1.5">1 punt verd compensa 1,5 punts rojos</option>
-              <option value="0">No compensa rojos (només compta com a registre positiu)</option>
-            </select>
-          </div>
-
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
-            <button type="button" class="btn btn-outline btn-sm" id="btnResetEvalRanges">Valors per defecte</button>
-            <button type="button" class="btn btn-primary btn-sm" id="btnSaveEvalRanges">Guardar rangs i actualitzar gràfiques</button>
-          </div>
-        </div>
-
-        <!-- TAB 4: CÒPIA DE SEGURETAT -->
+        <!-- TAB 3: CÒPIA DE SEGURETAT -->
         <div class="settings-tab-panel" id="settingsPanelBackup" style="display:none;">
           <div class="info-callout">
-            <strong>Protecció dels teus registres:</strong> Tots els teus grups, sessions, marques i pràctica motriu es guarden al dispositiu i es sincronitzen amb Supabase. Pots descarregar una còpia de seguretat completa en JSON quan vulgues.
+            <strong>Protecció dels teus registres:</strong> Tots els teus grups, sessions i marques es guarden al dispositiu i es sincronitzen amb Supabase. Pots descarregar una còpia de seguretat completa en JSON quan vulgues.
           </div>
           <div style="display:flex; gap:0.65rem; flex-wrap:wrap; margin-top:0.75rem;">
             <button type="button" class="btn btn-primary" id="btnExportBackupJson">Descarregar còpia JSON</button>
@@ -656,40 +528,10 @@
     </div>
   </div>
 
-  <!-- MODAL 7: Pràctica Motriu Cell Detail & Note (Long-press or edit) -->
-  <div class="modal-backdrop" id="modalPracticeCell" aria-hidden="true">
-    <div class="modal-card modal-sm">
-      <div class="modal-header">
-        <h3 id="practiceCellModalTitle">Pràctica Motriu</h3>
-        <button type="button" class="modal-close-btn" data-close-modal="modalPracticeCell">&times;</button>
-      </div>
-      <div class="modal-body">
-        <p id="practiceCellModalSubtitle" style="font-size:0.82rem; color:var(--text-secondary); margin-bottom:0.75rem; font-weight:600;"></p>
-        <div class="practice-level-picker" id="practiceLevelPicker">
-          <button type="button" class="practice-lv-pick lv-1" data-pick-lv="1"><strong>1</strong><span>Inicial</span></button>
-          <button type="button" class="practice-lv-pick lv-2" data-pick-lv="2"><strong>2</strong><span>En procés</span></button>
-          <button type="button" class="practice-lv-pick lv-3" data-pick-lv="3"><strong>3</strong><span>Avançat</span></button>
-          <button type="button" class="practice-lv-pick lv-4" data-pick-lv="4"><strong>4</strong><span>Consolidat</span></button>
-        </div>
-        <div class="form-group" style="margin-top:0.85rem; margin-bottom:0;">
-          <label for="practiceCellNoteInput">Observació (opcional):</label>
-          <textarea id="practiceCellNoteInput" class="form-textarea" rows="2" placeholder="Detall o observació motriu..."></textarea>
-        </div>
-      </div>
-      <div class="modal-footer" style="justify-content:space-between;">
-        <button type="button" class="btn btn-danger-ghost btn-sm" id="btnClearPracticeCell">Deixar buit</button>
-        <div style="display:flex; gap:0.5rem;">
-          <button type="button" class="btn btn-outline btn-sm" data-close-modal="modalPracticeCell">Cancel·lar</button>
-          <button type="button" class="btn btn-primary btn-sm" id="btnSavePracticeCell">Guardar</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="voice.js?v=1"></script>
-  <script src="app.js?v=5"></script>
+  <script src="voice.js?v=2"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

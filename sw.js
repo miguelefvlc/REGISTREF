@@ -1,5 +1,5 @@
 // Service worker: makes REGISTRE EF installable as a full-screen standalone PWA and usable offline.
-const CACHE = 'registre-ef-cache-v13';
+const CACHE = 'registre-ef-cache-v14';
 const PRECACHE = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const PRECACHE = [
   './favicon.ico',
   './apple-touch-icon.png',
   './apple-touch-icon-precomposed.png',
+  './icons/logo.png',
   './icons/favicon.svg',
   './icons/favicon.ico',
   './icons/icon-32.png',

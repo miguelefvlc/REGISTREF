@@ -9,7 +9,6 @@ No requereix configurar res. Prem **«Ordre per veu»** a la part inferior de la
 * *"Marc es riu de Pau"* → marca punt roig a Marc en **GERMANOR** amb el motiu.
 * *"Falten Hugo i Lucía"* → marca tots dos com a absents.
 * *"A Sofia posa-li un verd en implicació perquè ha ajudat a recollir"* → marca punt verd a Sofia en **IMPLICACIÓ** amb el motiu.
-* *"Pau nivell 4 en desplaçaments"* → valora Pràctica Motriu.
 
 ---
 

@@ -140,42 +140,14 @@ function saveSyncMeta() {
   } catch {}
 }
 
-// Default Objective Evaluation Ranges for the 3-Bar Consolidation Chart
-function getDefaultEvalConfig() {
-  return {
-    benestar: { maxConsolidat: 1, maxAvancat: 3, maxEnProces: 5 },
-    actitud: { maxConsolidat: 1, maxAvancat: 3, maxEnProces: 5 },
-    posWeight: 1
-  };
-}
-
-function getEvalConfig() {
-  const defs = getDefaultEvalConfig();
-  const cur = (state && state.evalConfig && typeof state.evalConfig === 'object') ? state.evalConfig : {};
-  return {
-    benestar: {
-      maxConsolidat: Number.isFinite(Number(cur.benestar && cur.benestar.maxConsolidat)) ? Number(cur.benestar.maxConsolidat) : defs.benestar.maxConsolidat,
-      maxAvancat: Number.isFinite(Number(cur.benestar && cur.benestar.maxAvancat)) ? Number(cur.benestar.maxAvancat) : defs.benestar.maxAvancat,
-      maxEnProces: Number.isFinite(Number(cur.benestar && cur.benestar.maxEnProces)) ? Number(cur.benestar.maxEnProces) : defs.benestar.maxEnProces
-    },
-    actitud: {
-      maxConsolidat: Number.isFinite(Number(cur.actitud && cur.actitud.maxConsolidat)) ? Number(cur.actitud.maxConsolidat) : defs.actitud.maxConsolidat,
-      maxAvancat: Number.isFinite(Number(cur.actitud && cur.actitud.maxAvancat)) ? Number(cur.actitud.maxAvancat) : defs.actitud.maxAvancat,
-      maxEnProces: Number.isFinite(Number(cur.actitud && cur.actitud.maxEnProces)) ? Number(cur.actitud.maxEnProces) : defs.actitud.maxEnProces
-    },
-    posWeight: Number.isFinite(Number(cur.posWeight)) ? Number(cur.posWeight) : defs.posWeight
-  };
-}
-
 // Application Runtime State
 let state = loadStateFromLocal();
 let isCoursesHomeOpen = true; // Always opens on the Courses Home Screen on fresh launch
+let isSyncingCloud = false;
+let activeSyncPromise = null;
 let activeCellNoteContext = null; // { studentId, catId, markType }
 let lastCreatedDailyMark = null; // { key, time } for 0ms single-tap Red + fast double-tap Green
 let suppressNextCellClickUntil = 0;
-let chartTargetStudentId = '__group__';
-let includeLiveDraftInChart = true;
-let activePracticeCellContext = null; // { studentId, itemId, pickedLevel }
 let pendingVoiceActions = [];
 let pendingVoiceTranscript = '';
 let voiceUndoSnapshot = null;
@@ -185,12 +157,14 @@ let activeNoteDictationSession = null;
 function normalizeStateNames(stObj) {
   if (!stObj || !Array.isArray(stObj.groups)) return stObj;
   stripLegacyDemoGroups(stObj);
+  if (stObj.activeView !== 'accum') {
+    stObj.activeView = 'daily';
+  }
   stObj.groups.forEach(g => {
-    if (Array.isArray(g.students)) {
-      g.students.forEach(st => {
-        st.name = formatToNameAndSurnames(st.name);
-      });
-    }
+    if (!Array.isArray(g.students)) g.students = [];
+    g.students.forEach(st => {
+      st.name = formatToNameAndSurnames(st.name);
+    });
   });
   return stObj;
 }
@@ -198,7 +172,7 @@ function normalizeStateNames(stObj) {
 function loadStateFromLocal() {
   try {
     const rawV2 = localStorage.getItem('REGISTRE_DIARI_EF_STATE_V2');
-    // Automatic non-destructive safety backup before using new features
+    // Automatic non-destructive safety backup
     if (rawV2 && !localStorage.getItem('REGISTRE_DIARI_EF_BACKUP_PRE_V3')) {
       try {
         localStorage.setItem('REGISTRE_DIARI_EF_BACKUP_PRE_V3', rawV2);
@@ -250,18 +224,48 @@ function saveStateToLocal(skipCloudPush = false) {
   }
 }
 
-// Merge two states safely so offline sessions/groups/students are never lost when syncing
+function sessionHasAnyData(sess) {
+  if (!sess) return false;
+  if (Array.isArray(sess.absences) && sess.absences.length > 0) return true;
+  if (sess.marks && typeof sess.marks === 'object') {
+    return Object.keys(sess.marks).some(stId => {
+      const catMap = sess.marks[stId];
+      return catMap && Object.keys(catMap).some(cId => Array.isArray(catMap[cId]) && catMap[cId].length > 0);
+    });
+  }
+  return false;
+}
+
+// Merge two states safely so NO course, student, finalized session or draft is ever lost when syncing
 function mergeStates(primaryState, secondaryState) {
   if (!secondaryState || !Array.isArray(secondaryState.groups)) return primaryState;
   const merged = JSON.parse(JSON.stringify(primaryState));
+  if (!Array.isArray(merged.groups)) merged.groups = [];
+
+  // Merge deletedGroups tombstones
+  const deletedGroups = { ...(merged.deletedGroups || {}) };
+  if (secondaryState.deletedGroups && typeof secondaryState.deletedGroups === 'object') {
+    Object.keys(secondaryState.deletedGroups).forEach(gId => {
+      deletedGroups[gId] = Math.max(Number(deletedGroups[gId] || 0), Number(secondaryState.deletedGroups[gId] || 0));
+    });
+  }
+  if (Object.keys(deletedGroups).length > 0) {
+    merged.deletedGroups = deletedGroups;
+  }
 
   secondaryState.groups.forEach(secGroup => {
+    if (!secGroup || !secGroup.id) return;
+    if (deletedGroups[secGroup.id] && Number(deletedGroups[secGroup.id]) > Number(secGroup.createdAt || 0)) {
+      return;
+    }
+
     const primGroup = merged.groups.find(g => g.id === secGroup.id);
     if (!primGroup) {
       merged.groups.push(JSON.parse(JSON.stringify(secGroup)));
       return;
     }
 
+    if (!Array.isArray(primGroup.students)) primGroup.students = [];
     if (Array.isArray(secGroup.students)) {
       secGroup.students.forEach(secSt => {
         if (!primGroup.students.some(s => s.id === secSt.id)) {
@@ -304,41 +308,30 @@ function mergeStates(primaryState, secondaryState) {
           });
         }
 
-        // Safely merge Pràctica Motriu (items & scores) without touching sessions
-        if (secT.practice && typeof secT.practice === 'object') {
-          if (!primT.practice) {
-            primT.practice = JSON.parse(JSON.stringify(secT.practice));
-          } else {
-            if (!Array.isArray(primT.practice.items)) primT.practice.items = [];
-            if (Array.isArray(secT.practice.items)) {
-              secT.practice.items.forEach(item => {
-                if (!primT.practice.items.some(p => p.id === item.id)) {
-                  primT.practice.items.push(JSON.parse(JSON.stringify(item)));
-                }
-              });
+        // Safely merge unfinalized drafts that contain actual marks or absences
+        if (secT.drafts) {
+          if (!primT.drafts) primT.drafts = {};
+          Object.keys(secT.drafts).forEach(sNum => {
+            if (primT.sessions && primT.sessions[sNum]) return;
+            const primDraft = primT.drafts[sNum];
+            const secDraft = secT.drafts[sNum];
+            if (!sessionHasAnyData(primDraft) && sessionHasAnyData(secDraft)) {
+              primT.drafts[sNum] = JSON.parse(JSON.stringify(secDraft));
             }
-            if (!primT.practice.scores) primT.practice.scores = {};
-            if (secT.practice.scores && typeof secT.practice.scores === 'object') {
-              Object.keys(secT.practice.scores).forEach(stId => {
-                if (!primT.practice.scores[stId]) primT.practice.scores[stId] = {};
-                const secStScores = secT.practice.scores[stId] || {};
-                Object.keys(secStScores).forEach(itemId => {
-                  const pSc = primT.practice.scores[stId][itemId];
-                  const sSc = secStScores[itemId];
-                  if (!pSc || Number(sSc.updatedAt || 0) > Number(pSc.updatedAt || 0)) {
-                    primT.practice.scores[stId][itemId] = JSON.parse(JSON.stringify(sSc));
-                  }
-                });
-              });
-            }
-          }
+          });
+        }
+
+        // Passively preserve any existing practice data without displaying it
+        if (!primT.practice && secT.practice) {
+          primT.practice = JSON.parse(JSON.stringify(secT.practice));
         }
       });
     }
   });
 
-  if (!merged.evalConfig && secondaryState.evalConfig) {
-    merged.evalConfig = JSON.parse(JSON.stringify(secondaryState.evalConfig));
+  // Remove any groups explicitly marked deleted in deletedGroups
+  if (Object.keys(deletedGroups).length > 0) {
+    merged.groups = merged.groups.filter(g => !deletedGroups[g.id] || Number(g.createdAt || 0) > Number(deletedGroups[g.id]));
   }
 
   merged.updatedAt = Math.max(Number(primaryState.updatedAt || 0), Number(secondaryState.updatedAt || 0));
@@ -405,36 +398,74 @@ async function pushStateToSupabase(silent = true) {
 
 async function syncWithSupabaseAccount(silent = true) {
   if (!supabaseClient || !currentUser) {
+    isSyncingCloud = false;
     updateAccountStatusUI();
     return;
   }
 
   if (navigator.onLine === false) {
+    isSyncingCloud = false;
     updateAccountStatusUI('pending');
     if (!silent) showToast('Sense internet: treballant amb les dades guardades al dispositiu.');
     return;
   }
 
-  updateAccountStatusUI('syncing');
+  // Serialize concurrent sync calls (e.g. getSession + onAuthStateChange firing together)
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
 
-  try {
-    const rawRemoteState = await fetchRemoteStateFromSupabase();
-    const remoteGroupCountBefore = (rawRemoteState && Array.isArray(rawRemoteState.groups)) ? rawRemoteState.groups.length : 0;
-    const remoteState = rawRemoteState ? normalizeStateNames(JSON.parse(JSON.stringify(rawRemoteState))) : null;
-    const remoteHadDemoGroups = remoteState && Array.isArray(remoteState.groups) && (remoteState.groups.length < remoteGroupCountBefore);
+  activeSyncPromise = (async () => {
+    isSyncingCloud = true;
+    updateAccountStatusUI('syncing');
+    if (isCoursesHomeOpen && state.groups.length === 0) {
+      renderCoursesHome();
+    }
 
-    if (remoteState && Array.isArray(remoteState.groups) && remoteState.groups.length > 0) {
-      const localHasGroups = Array.isArray(state.groups) && state.groups.length > 0;
-      const localTime = Number(state.updatedAt || 0);
-      const remoteTime = Number(remoteState.updatedAt || 0);
+    try {
+      const rawRemoteState = await fetchRemoteStateFromSupabase();
+      const remoteGroupCountBefore = (rawRemoteState && Array.isArray(rawRemoteState.groups)) ? rawRemoteState.groups.length : 0;
+      const remoteState = rawRemoteState ? normalizeStateNames(JSON.parse(JSON.stringify(rawRemoteState))) : null;
+      const remoteHadDemoGroups = remoteState && Array.isArray(remoteState.groups) && (remoteState.groups.length < remoteGroupCountBefore);
 
-      if (syncMeta.pendingSync && localHasGroups) {
-        state = mergeStates(state, remoteState);
-        saveStateToLocal(true);
+      isSyncingCloud = false;
+
+      if (remoteState && Array.isArray(remoteState.groups) && remoteState.groups.length > 0) {
+        const localHasGroups = Array.isArray(state.groups) && state.groups.length > 0;
+        const localTime = Number(state.updatedAt || 0);
+        const remoteTime = Number(remoteState.updatedAt || 0);
+
+        if (localHasGroups) {
+          // Always safely merge local + cloud so NO course, student, session or draft is ever lost
+          const primary = (syncMeta.pendingSync || localTime > remoteTime) ? state : remoteState;
+          const secondary = (primary === state) ? remoteState : state;
+          const merged = mergeStates(primary, secondary);
+          const changedCount = JSON.stringify(merged.groups) !== JSON.stringify(remoteState.groups);
+          state = merged;
+          saveStateToLocal(true);
+          renderApp();
+          if (syncMeta.pendingSync || localTime > remoteTime || remoteHadDemoGroups || changedCount) {
+            await pushStateToSupabase(silent);
+          } else {
+            updateAccountStatusUI('connected');
+            if (!silent) showToast('✓ Grups i registres carregats del teu compte!', 'success');
+          }
+        } else {
+          state = remoteState;
+          saveStateToLocal(true);
+          renderApp();
+          if (remoteHadDemoGroups) {
+            await pushStateToSupabase(true);
+          } else {
+            updateAccountStatusUI('connected');
+          }
+          if (!silent) showToast('✓ Grups i registres carregats del teu compte!', 'success');
+        }
+      } else if (Array.isArray(state.groups) && state.groups.length > 0) {
         renderApp();
         await pushStateToSupabase(silent);
-      } else if (!localHasGroups || remoteTime >= localTime) {
-        state = remoteState;
+      } else {
+        state = createDefaultState();
         saveStateToLocal(true);
         renderApp();
         if (remoteHadDemoGroups) {
@@ -442,31 +473,19 @@ async function syncWithSupabaseAccount(silent = true) {
         } else {
           updateAccountStatusUI('connected');
         }
-        if (!silent) showToast('✓ Grups i registres carregats del teu compte!', 'success');
-      } else {
-        state = mergeStates(state, remoteState);
-        saveStateToLocal(true);
-        renderApp();
-        await pushStateToSupabase(silent);
       }
-    } else if (Array.isArray(state.groups) && state.groups.length > 0) {
-      // Cloud account has no real groups yet, upload local real groups
-      await pushStateToSupabase(silent);
-    } else {
-      state = createDefaultState();
-      saveStateToLocal(true);
+    } catch (err) {
+      isSyncingCloud = false;
+      console.error('Error sincronitzant amb el compte:', err);
+      updateAccountStatusUI('pending');
       renderApp();
-      if (remoteHadDemoGroups) {
-        await pushStateToSupabase(true);
-      } else {
-        updateAccountStatusUI('connected');
-      }
+      if (!silent) showToast(`Error Supabase: ${err.message || 'Revisa permisos SQL'}`, 'info');
+    } finally {
+      activeSyncPromise = null;
     }
-  } catch (err) {
-    console.error('Error sincronitzant amb el compte:', err);
-    updateAccountStatusUI('pending');
-    if (!silent) showToast(`Error Supabase: ${err.message || 'Revisa permisos SQL'}`, 'info');
-  }
+  })();
+
+  return activeSyncPromise;
 }
 
 function updateAccountStatusUI(forcedStatus = null) {
@@ -629,10 +648,18 @@ function getActiveGroup() {
 function getActiveSessionsContainer(group = getActiveGroup()) {
   if (!group) return { sessions: {}, drafts: {} };
   const key = state.activeTrimestre || '1r';
-  if (!group.trimestres) {
+  if (!group.trimestres || typeof group.trimestres !== 'object') {
     group.trimestres = { [key]: { sessions: {}, drafts: {} } };
   }
   if (!group.trimestres[key]) {
+    // Fallback if group had sessions under another key
+    const existingKeys = Object.keys(group.trimestres);
+    if (existingKeys.length > 0 && group.trimestres[existingKeys[0]]) {
+      const tData = group.trimestres[existingKeys[0]];
+      if (!tData.sessions) tData.sessions = {};
+      if (!tData.drafts) tData.drafts = {};
+      return tData;
+    }
     group.trimestres[key] = { sessions: {}, drafts: {} };
   }
   const tData = group.trimestres[key];
@@ -681,25 +708,13 @@ function getCurrentDailySessionObj() {
   };
 }
 
-// Helper: Get Pràctica Motriu container inside active trimestre (100% additive, never touches sessions)
-function getActivePracticeContainer(group = getActiveGroup()) {
-  const tData = getActiveSessionsContainer(group);
-  if (!tData.practice || typeof tData.practice !== 'object') {
-    tData.practice = { items: [], scores: {} };
-  }
-  if (!Array.isArray(tData.practice.items)) tData.practice.items = [];
-  if (!tData.practice.scores || typeof tData.practice.scores !== 'object') tData.practice.scores = {};
-  return tData.practice;
-}
-
 /* ==========================================================================
-   ACCUMULATED DATA & REAL-TIME 3-BAR CONSOLIDATION CALCULATOR
+   ACCUMULATED DATA CALCULATOR
    All legacy marks without `type` default cleanly to 'neg' (red)
    ========================================================================== */
-function computeAccumulatedData(group = getActiveGroup(), tData = getActiveSessionsContainer(group), includeCurrentDraft = false) {
+function computeAccumulatedData(group = getActiveGroup(), tData = getActiveSessionsContainer(group)) {
   const result = {
     totalSessionsCount: 0,
-    includesDraft: false,
     students: {}
   };
   if (!group) return result;
@@ -707,7 +722,7 @@ function computeAccumulatedData(group = getActiveGroup(), tData = getActiveSessi
   const sessionKeys = Object.keys(tData.sessions).sort((a, b) => Number(a) - Number(b));
   result.totalSessionsCount = sessionKeys.length;
 
-  group.students.forEach(st => {
+  (group.students || []).forEach(st => {
     const catMap = {};
     CATEGORIES.forEach(c => {
       catMap[c.id] = []; // Array of { id, date, sessionNum, note, type: 'neg'|'pos' }
@@ -727,8 +742,10 @@ function computeAccumulatedData(group = getActiveGroup(), tData = getActiveSessi
     };
   });
 
-  function ingestSession(sess) {
+  sessionKeys.forEach(sKey => {
+    const sess = tData.sessions[sKey];
     if (!sess) return;
+
     if (Array.isArray(sess.absences)) {
       sess.absences.forEach(stId => {
         if (result.students[stId]) {
@@ -778,211 +795,13 @@ function computeAccumulatedData(group = getActiveGroup(), tData = getActiveSessi
         });
       });
     }
-  }
-
-  sessionKeys.forEach(sKey => ingestSession(tData.sessions[sKey]));
-
-  if (includeCurrentDraft && tData.drafts) {
-    Object.keys(tData.drafts).forEach(dKey => {
-      if (!tData.sessions[dKey]) {
-        const dObj = tData.drafts[dKey];
-        const hasContent = dObj && (
-          (Array.isArray(dObj.absences) && dObj.absences.length > 0) ||
-          (dObj.marks && Object.keys(dObj.marks).some(sid =>
-            dObj.marks[sid] && Object.keys(dObj.marks[sid]).some(cid => Array.isArray(dObj.marks[sid][cid]) && dObj.marks[sid][cid].length > 0)
-          ))
-        );
-        if (hasContent) {
-          result.includesDraft = true;
-          ingestSession(dObj);
-        }
-      }
-    });
-  }
+  });
 
   return result;
 }
 
-function getLevelMetaFromLevel(level) {
-  if (level === 4) return { level: 4, label: 'Consolidat', cls: 'lv-4' };
-  if (level === 3) return { level: 3, label: 'Avançat', cls: 'lv-3' };
-  if (level === 2) return { level: 2, label: 'En procés', cls: 'lv-2' };
-  if (level === 1) return { level: 1, label: 'Inicial', cls: 'lv-1' };
-  return { level: 0, label: 'Sense dades', cls: 'lv-0' };
-}
-
-function getLevelMetaFromPct(pct, hasData = true) {
-  if (!hasData) return getLevelMetaFromLevel(0);
-  if (pct >= 80) return getLevelMetaFromLevel(4);
-  if (pct >= 60) return getLevelMetaFromLevel(3);
-  if (pct >= 40) return getLevelMetaFromLevel(2);
-  return getLevelMetaFromLevel(1);
-}
-
-// Objective range consolidation calculator for Benestar Personal / Actitud i Participació
-function computeBlockConsolidation(negCount, posCount, rangeCfg, posWeight) {
-  const c = Math.max(0, Number(rangeCfg.maxConsolidat));
-  const a = Math.max(c + 1, Number(rangeCfg.maxAvancat));
-  const p = Math.max(a + 1, Number(rangeCfg.maxEnProces));
-  const eff = Math.max(0, negCount - (posCount * posWeight));
-
-  let level = 4;
-  let pct = 100;
-
-  if (eff <= c) {
-    level = 4;
-    pct = c === 0 ? 100 : Math.round(100 - (eff / c) * 14);
-  } else if (eff <= a) {
-    level = 3;
-    pct = Math.round(79 - ((eff - c) / Math.max(1, a - c)) * 16);
-  } else if (eff <= p) {
-    level = 2;
-    pct = Math.round(59 - ((eff - a) / Math.max(1, p - a)) * 18);
-  } else {
-    level = 1;
-    pct = Math.max(14, Math.round(38 - (eff - p) * 6));
-  }
-
-  return {
-    hasData: true,
-    negCount,
-    posCount,
-    effectiveNeg: Math.round(eff * 10) / 10,
-    pct,
-    ...getLevelMetaFromLevel(level)
-  };
-}
-
-function computePracticeConsolidation(studentId, group = getActiveGroup()) {
-  const tData = getActiveSessionsContainer(group);
-  const practice = (tData && tData.practice) ? tData.practice : { items: [], scores: {} };
-  const items = Array.isArray(practice.items) ? practice.items : [];
-  const stScores = (practice.scores && practice.scores[studentId]) || {};
-
-  let sum = 0;
-  let count = 0;
-  items.forEach(item => {
-    const entry = stScores[item.id];
-    const lv = entry ? Number(entry.level || 0) : 0;
-    if (lv >= 1 && lv <= 4) {
-      sum += lv;
-      count += 1;
-    }
-  });
-
-  if (count === 0) {
-    return { hasData: false, avg: 0, count: 0, totalItems: items.length, pct: 0, ...getLevelMetaFromLevel(0) };
-  }
-
-  const avg = sum / count;
-  const pct = Math.round((avg / 4) * 100);
-  const level = avg >= 3.5 ? 4 : (avg >= 2.5 ? 3 : (avg >= 1.5 ? 2 : 1));
-  return {
-    hasData: true,
-    avg: Math.round(avg * 10) / 10,
-    count,
-    totalItems: items.length,
-    pct,
-    ...getLevelMetaFromLevel(level)
-  };
-}
-
-function computeStudentConsolidation(studentId, group = getActiveGroup(), includeDraft = includeLiveDraftInChart) {
-  const tData = getActiveSessionsContainer(group);
-  const accum = computeAccumulatedData(group, tData, includeDraft);
-  const stRec = accum.students[studentId] || { benestarNeg: 0, benestarPos: 0, actitudNeg: 0, actitudPos: 0 };
-  const cfg = getEvalConfig();
-
-  return {
-    benestar: computeBlockConsolidation(stRec.benestarNeg, stRec.benestarPos, cfg.benestar, cfg.posWeight),
-    actitud: computeBlockConsolidation(stRec.actitudNeg, stRec.actitudPos, cfg.actitud, cfg.posWeight),
-    motriu: computePracticeConsolidation(studentId, group),
-    includesDraft: accum.includesDraft
-  };
-}
-
-function computeGroupConsolidation(group = getActiveGroup(), includeDraft = includeLiveDraftInChart) {
-  if (!group || group.students.length === 0) {
-    return {
-      benestar: { hasData: false, pct: 0, negCount: 0, posCount: 0, ...getLevelMetaFromLevel(0) },
-      actitud: { hasData: false, pct: 0, negCount: 0, posCount: 0, ...getLevelMetaFromLevel(0) },
-      motriu: { hasData: false, pct: 0, avg: 0, count: 0, ...getLevelMetaFromLevel(0) },
-      includesDraft: false
-    };
-  }
-
-  const tData = getActiveSessionsContainer(group);
-  const accum = computeAccumulatedData(group, tData, includeDraft);
-  const cfg = getEvalConfig();
-
-  let benPctSum = 0, benNegSum = 0, benPosSum = 0;
-  let actPctSum = 0, actNegSum = 0, actPosSum = 0;
-  let motPctSum = 0, motAvgSum = 0, motRatedStudents = 0;
-
-  group.students.forEach(st => {
-    const stRec = accum.students[st.id] || { benestarNeg: 0, benestarPos: 0, actitudNeg: 0, actitudPos: 0 };
-    const b = computeBlockConsolidation(stRec.benestarNeg, stRec.benestarPos, cfg.benestar, cfg.posWeight);
-    const a = computeBlockConsolidation(stRec.actitudNeg, stRec.actitudPos, cfg.actitud, cfg.posWeight);
-    const m = computePracticeConsolidation(st.id, group);
-
-    benPctSum += b.pct;
-    benNegSum += b.negCount;
-    benPosSum += b.posCount;
-
-    actPctSum += a.pct;
-    actNegSum += a.negCount;
-    actPosSum += a.posCount;
-
-    if (m.hasData) {
-      motPctSum += m.pct;
-      motAvgSum += m.avg;
-      motRatedStudents += 1;
-    }
-  });
-
-  const n = group.students.length;
-  const benPct = Math.round(benPctSum / n);
-  const actPct = Math.round(actPctSum / n);
-  const motHasData = motRatedStudents > 0;
-  const motPct = motHasData ? Math.round(motPctSum / motRatedStudents) : 0;
-  const motAvg = motHasData ? Math.round((motAvgSum / motRatedStudents) * 10) / 10 : 0;
-
-  return {
-    benestar: { hasData: true, pct: benPct, negCount: benNegSum, posCount: benPosSum, ...getLevelMetaFromPct(benPct, true) },
-    actitud: { hasData: true, pct: actPct, negCount: actNegSum, posCount: actPosSum, ...getLevelMetaFromPct(actPct, true) },
-    motriu: { hasData: motHasData, pct: motPct, avg: motAvg, count: motRatedStudents, ...getLevelMetaFromPct(motPct, motHasData) },
-    includesDraft: accum.includesDraft
-  };
-}
-
-function renderThreeBarChartHtml(metrics, isGroupScope = false) {
-  const benMeta = `🔴 ${metrics.benestar.negCount} · 🟢 ${metrics.benestar.posCount}`;
-  const actMeta = `🔴 ${metrics.actitud.negCount} · 🟢 ${metrics.actitud.posCount}`;
-  const motMeta = metrics.motriu.hasData
-    ? (isGroupScope ? `Mitjana ${metrics.motriu.avg}/4 (${metrics.motriu.count} al.)` : `Mitjana ${metrics.motriu.avg}/4 (${metrics.motriu.count} ítems)`)
-    : 'Afegeix ítems a Pràctica Motriu';
-
-  const bars = [
-    { key: 'benestar', title: 'Benestar Personal', data: metrics.benestar, meta: benMeta },
-    { key: 'actitud', title: 'Actitud i Participació', data: metrics.actitud, meta: actMeta },
-    { key: 'motriu', title: 'Pràctica Motriu', data: metrics.motriu, meta: motMeta }
-  ];
-
-  return bars.map(b => `
-    <div class="bar-col-card">
-      <div class="bar-pillar-track">
-        <div class="bar-pillar-fill ${b.key}" style="height:${b.data.hasData ? b.data.pct : 0}%;"></div>
-        <span class="bar-pillar-pct">${b.data.hasData ? `${b.data.pct}%` : '—'}</span>
-      </div>
-      <div class="bar-col-name">${b.title}</div>
-      <span class="bar-level-pill ${b.data.cls}">${b.data.label}</span>
-      <div class="bar-col-meta">${b.meta}</div>
-    </div>
-  `).join('');
-}
-
 /* ==========================================================================
-   COURSES HOME SCREEN RENDERER
+   COURSES HOME SCREEN RENDERER (Shows ALL courses & session counts)
    ========================================================================== */
 function renderCoursesHome() {
   const grid = document.getElementById('coursesGrid');
@@ -990,15 +809,25 @@ function renderCoursesHome() {
   if (!grid) return;
 
   if (state.groups.length === 0) {
+    if (isSyncingCloud) {
+      if (subtitle) subtitle.textContent = 'Carregant els teus cursos i registres del núvol...';
+      grid.innerHTML = `
+        <div class="courses-empty-card">
+          <p>Sincronitzant els teus cursos i sessions...</p>
+        </div>
+      `;
+      return;
+    }
+
     if (subtitle) {
       subtitle.textContent = currentUser
         ? 'Crea el teu primer grup per començar a registrar les sessions.'
-        : 'Inicia sessió per sincronitzar i carregar els teus cursos.';
+        : 'Inicia sessió per sincronitzar i carregar tots els teus cursos i registres.';
     }
     grid.innerHTML = !currentUser
       ? `
         <div class="courses-empty-card">
-          <p>Encara no has iniciat sessió. Entra amb el teu compte per carregar automàticament els teus cursos i registres.</p>
+          <p>Inicia sessió amb el teu compte per carregar tots els teus cursos i registres guardats.</p>
           <div style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:center;">
             <button type="button" class="btn btn-primary" onclick="openAuthModal('signin')">Iniciar sessió</button>
             <button type="button" class="btn btn-outline" onclick="openSettingsTab('groups')">+ Crear grup local</button>
@@ -1015,7 +844,7 @@ function renderCoursesHome() {
   }
 
   if (subtitle) {
-    subtitle.textContent = `${state.groups.length} ${state.groups.length === 1 ? 'curs actiu' : 'cursos actius'} · Toca un curs per obrir la fulla diària.`;
+    subtitle.textContent = `${state.groups.length} ${state.groups.length === 1 ? 'curs actiu' : 'cursos actius'} · Toca un curs per obrir el registre.`;
   }
 
   const cardsHtml = state.groups.map(grp => {
@@ -1032,19 +861,17 @@ function renderCoursesHome() {
     }
 
     const nextNum = getNextAvailableSessionNum(tData);
-    const draftObj = tData.drafts && tData.drafts[String(nextNum)];
-    const hasDraft = draftObj && (
-      (Array.isArray(draftObj.absences) && draftObj.absences.length > 0) ||
-      (draftObj.marks && Object.keys(draftObj.marks).some(sid =>
-        draftObj.marks[sid] && Object.keys(draftObj.marks[sid]).some(cid => Array.isArray(draftObj.marks[sid][cid]) && draftObj.marks[sid][cid].length > 0)
-      ))
-    );
+    const activeDraftNums = Object.keys(tData.drafts || {})
+      .filter(k => !tData.sessions[k] && sessionHasAnyData(tData.drafts[k]))
+      .sort((a, b) => Number(a) - Number(b));
+    const draftLabelNum = activeDraftNums.length > 0 ? activeDraftNums[0] : null;
+    const studentsCount = Array.isArray(grp.students) ? grp.students.length : 0;
 
     return `
       <button type="button" class="course-card" data-open-course-id="${grp.id}">
         <div class="course-card-top">
           <span class="course-card-name">${escapeHtml(grp.name)}</span>
-          <span class="course-card-students">${grp.students.length} al.</span>
+          <span class="course-card-students">${studentsCount} al.</span>
         </div>
         <div class="course-card-meta">
           <span>${doneCount} / 35 sessions</span>
@@ -1053,7 +880,7 @@ function renderCoursesHome() {
         <div class="course-progress-track">
           <div class="course-progress-fill" style="width:${pct}%;"></div>
         </div>
-        ${hasDraft ? `<span class="course-card-draft-tag">Sessió #${nextNum} en curs</span>` : ''}
+        ${draftLabelNum ? `<span class="course-card-draft-tag">Sessió #${draftLabelNum} en curs</span>` : ''}
       </button>
     `;
   }).join('');
@@ -1067,7 +894,7 @@ function renderCoursesHome() {
 }
 
 /* ==========================================================================
-   UI RENDERING
+   UI RENDERING (Courses Home · Registre Diari · Registre Acumulat)
    ========================================================================== */
 function renderApp() {
   const homeEl = document.getElementById('coursesHomeView');
@@ -1086,7 +913,7 @@ function renderApp() {
 
   const group = getActiveGroup();
   const tData = getActiveSessionsContainer(group);
-  const accumData = computeAccumulatedData(group, tData, false);
+  const accumData = computeAccumulatedData(group, tData);
 
   // 1. Render Course Cell Group Selector
   const groupSelect = document.getElementById('groupSelect');
@@ -1098,56 +925,25 @@ function renderApp() {
     ).join('');
   }
 
-  // 2. Render Sheet Header & Top-Right View Toggle Buttons
-  const view = state.activeView || 'daily'; // 'daily' | 'accum' | 'practice'
-  const isDaily = view === 'daily';
-  const isAccum = view === 'accum';
-  const isPractice = view === 'practice';
-
-  const titleMap = {
-    daily: 'REGISTRE DIARI',
-    accum: 'REGISTRE ACUMULAT',
-    practice: 'PRÀCTICA MOTRIU'
-  };
-  document.getElementById('sheetMainTitle').textContent = titleMap[view] || 'REGISTRE DIARI';
+  // 2. Render Sheet Header & Top-Right View Toggle Button
+  const isDaily = state.activeView !== 'accum';
+  document.getElementById('sheetMainTitle').textContent = isDaily ? 'REGISTRE DIARI' : 'REGISTRE ACUMULAT';
 
   const toggleViewBtn = document.getElementById('btnToggleViewMode');
-  toggleViewBtn.classList.toggle('active-view-mode', isAccum);
-  toggleViewBtn.setAttribute('title', isAccum ? 'Tornar al Registre Diari' : 'Obrir Registre Acumulat i Gràfiques');
+  toggleViewBtn.classList.toggle('active-view-mode', !isDaily);
+  toggleViewBtn.setAttribute('title', isDaily ? 'Obrir Registre Acumulat' : 'Tornar al Registre Diari');
 
-  const togglePracticeBtn = document.getElementById('btnTogglePracticeView');
-  if (togglePracticeBtn) {
-    togglePracticeBtn.classList.toggle('active-view-mode', isPractice);
-    togglePracticeBtn.setAttribute('title', isPractice ? 'Tornar al Registre Diari' : 'Obrir Pràctica Motriu');
-  }
+  // 3. Render 1..35 Sessions Strip
+  renderSessionsStrip(tData);
 
-  // 3. Toggle View Containers
-  const stripWrapper = document.getElementById('sessionsStripWrapper');
-  const gestureHint = document.getElementById('dailyGestureHint');
-  const chartCard = document.getElementById('realtimeChartCard');
-  const mainTableContainer = document.getElementById('mainRegistreTableContainer');
-  const practiceSection = document.getElementById('practiceViewSection');
-
+  // 4. Toggle Bottom Action Buttons
   const dailyFooterActions = document.getElementById('dailyFooterActions');
   const accumFooterActions = document.getElementById('accumFooterActions');
-  const practiceFooterActions = document.getElementById('practiceFooterActions');
-
-  if (stripWrapper) stripWrapper.style.display = isPractice ? 'none' : 'block';
-  if (gestureHint) gestureHint.style.display = isDaily ? 'inline' : 'none';
-  if (chartCard) chartCard.style.display = isAccum ? 'block' : 'none';
-  if (mainTableContainer) mainTableContainer.style.display = isPractice ? 'none' : 'block';
-  if (practiceSection) practiceSection.style.display = isPractice ? 'flex' : 'none';
-
-  if (dailyFooterActions) dailyFooterActions.style.display = isDaily ? 'flex' : 'none';
-  if (accumFooterActions) accumFooterActions.style.display = isAccum ? 'flex' : 'none';
-  if (practiceFooterActions) practiceFooterActions.style.display = isPractice ? 'flex' : 'none';
-
-  // 4. Render Active View Content
-  if (!isPractice) {
-    renderSessionsStrip(tData);
-  }
 
   if (isDaily) {
+    if (dailyFooterActions) dailyFooterActions.style.display = 'flex';
+    if (accumFooterActions) accumFooterActions.style.display = 'none';
+
     const { isFinalized, data: sessionObj } = getCurrentDailySessionObj();
     document.getElementById('finalizeBtnEndText').textContent = isFinalized
       ? 'Actualitzar sessió'
@@ -1159,49 +955,15 @@ function renderApp() {
     }
 
     renderDailyTableBody(group, sessionObj);
-  } else if (isAccum) {
-    renderRealtimeChartPanel(group);
+  } else {
+    if (dailyFooterActions) dailyFooterActions.style.display = 'none';
+    if (accumFooterActions) accumFooterActions.style.display = 'flex';
+
     renderAccumulatedTableBody(group, accumData);
-  } else if (isPractice) {
-    renderPracticeTable(group);
   }
 
   updateAccountStatusUI();
   refreshVoiceOfflineQueueBadge();
-}
-
-function renderRealtimeChartPanel(group) {
-  const selectEl = document.getElementById('chartTargetSelect');
-  const chartEl = document.getElementById('realtimeThreeBarChart');
-  const chkEl = document.getElementById('chkIncludeLiveDraft');
-  if (!selectEl || !chartEl) return;
-
-  if (chkEl) chkEl.checked = includeLiveDraftInChart;
-
-  if (!group || group.students.length === 0) {
-    selectEl.innerHTML = `<option value="__group__">Sense alumnes</option>`;
-    chartEl.innerHTML = `<div style="grid-column:1/-1; text-align:center; font-size:0.76rem; color:var(--text-secondary); padding:0.5rem;">Afegeix alumnes al grup per veure la gràfica de consolidació.</div>`;
-    return;
-  }
-
-  // Ensure selected target still exists in this group
-  if (chartTargetStudentId !== '__group__' && !group.students.some(s => s.id === chartTargetStudentId)) {
-    chartTargetStudentId = '__group__';
-  }
-
-  selectEl.innerHTML = `
-    <option value="__group__" ${chartTargetStudentId === '__group__' ? 'selected' : ''}>Mitjana del grup (${escapeHtml(group.name)})</option>
-    ${group.students.map((st, idx) =>
-      `<option value="${st.id}" ${chartTargetStudentId === st.id ? 'selected' : ''}>${idx + 1}. ${escapeHtml(st.name)}</option>`
-    ).join('')}
-  `;
-
-  const isGroupScope = chartTargetStudentId === '__group__';
-  const metrics = isGroupScope
-    ? computeGroupConsolidation(group, includeLiveDraftInChart)
-    : computeStudentConsolidation(chartTargetStudentId, group, includeLiveDraftInChart);
-
-  chartEl.innerHTML = renderThreeBarChartHtml(metrics, isGroupScope);
 }
 
 // Render the 1..35 strip at the top of the sheet
@@ -1387,89 +1149,8 @@ function renderAccumulatedTableBody(group, accumData) {
   }).join('');
 }
 
-// Render Pràctica Motriu Sheet (3rd Block: Motor Practice items with 1-4 levels)
-function renderPracticeTable(group) {
-  const container = document.getElementById('practiceTableContainer');
-  if (!container) return;
-
-  if (!group || group.students.length === 0) {
-    container.innerHTML = `<div class="practice-empty-box"><p>Encara no hi ha alumnes en aquest grup.</p></div>`;
-    return;
-  }
-
-  const practice = getActivePracticeContainer(group);
-  const items = practice.items || [];
-
-  if (items.length === 0) {
-    const templates = ['Desplaçaments', 'Salts i girs', 'Llançaments', 'Joc col·lectiu', 'Expressió corporal', 'Resistència'];
-    container.innerHTML = `
-      <div class="practice-empty-box">
-        <p><strong>Encara no has creat ítems de Pràctica Motriu per a ${escapeHtml(group.name)}.</strong><br/>Afegeix les activitats o situacions d'aprenentatge d'aquest trimestre per valorar-les (1–4) i alimentar la 3a barra de la gràfica.</p>
-        <div class="practice-quick-templates">
-          ${templates.map(t => `<button type="button" class="btn btn-outline btn-sm" data-quick-practice-item="${escapeHtml(t)}">+ ${escapeHtml(t)}</button>`).join('')}
-        </div>
-      </div>
-    `;
-    return;
-  }
-
-  const headerCols = items.map(it => `
-    <th class="practice-item-th" data-edit-practice-item="${it.id}" title="Prem per editar o eliminar: ${escapeHtml(it.title)}">
-      <span class="vertical-text-wrap">${escapeHtml(it.title)}</span>
-    </th>
-  `).join('');
-
-  const rowsHtml = group.students.map((st, idx) => {
-    const stScores = (practice.scores && practice.scores[st.id]) || {};
-    const summary = computePracticeConsolidation(st.id, group);
-
-    const cells = items.map(it => {
-      const sc = stScores[it.id];
-      const lv = sc ? Number(sc.level || 0) : 0;
-      const note = sc && sc.note ? sc.note.trim() : '';
-      const cls = [
-        'practice-score-cell',
-        lv >= 1 && lv <= 4 ? `lv-${lv}` : '',
-        note ? 'has-note' : ''
-      ].filter(Boolean).join(' ');
-      const tip = note ? `data-tooltip="${escapeHtml(note)}"` : '';
-      return `<td class="${cls}" data-practice-student="${st.id}" data-practice-item="${it.id}" ${tip}>${lv >= 1 ? lv : '<span class="accum-zero">&middot;</span>'}</td>`;
-    }).join('');
-
-    return `
-      <tr>
-        <td class="student-name-cell" data-profile-student="${st.id}" title="Prem per veure la fitxa i gràfica de 3 barres">
-          <div class="student-cell-inner">
-            <div class="student-name-left">
-              <span class="student-index">${idx + 1}.</span>
-              <span class="student-fullname">${escapeHtml(st.name)}</span>
-            </div>
-            <span class="practice-avg-badge ${summary.cls}">${summary.hasData ? `${summary.avg}` : '—'}</span>
-          </div>
-        </td>
-        ${cells}
-      </tr>
-    `;
-  }).join('');
-
-  container.innerHTML = `
-    <table class="practice-table">
-      <thead>
-        <tr>
-          <th rowspan="2" class="curs-header-cell" style="cursor:default;">
-            <div style="font-size:1.25rem; font-weight:800; color:var(--text-primary);">${escapeHtml(group.name)}</div>
-          </th>
-          <th colspan="${items.length}" class="practice-block-header">PRÀCTICA MOTRIU (1 toc: 1→4 · mantindre: nota)</th>
-        </tr>
-        <tr>${headerCols}</tr>
-      </thead>
-      <tbody>${rowsHtml}</tbody>
-    </table>
-  `;
-}
-
 /* ==========================================================================
-   DAILY SHEET INTERACTIONS (Absences, Red Cell Toggle, Notes, Finalize)
+   DAILY SHEET INTERACTIONS (Absences, Red/Green Cell Toggle, Notes, Finalize)
    ========================================================================== */
 
 function toggleStudentAbsence(studentId) {
@@ -1938,7 +1619,7 @@ function resetCurrentSavedSession() {
 }
 
 /* ==========================================================================
-   ACCUMULATED VIEW MODALS: Cell Dates + Notes & Student Profile (with 3-Bar Chart)
+   ACCUMULATED VIEW MODALS: Cell Dates + Notes & Student Profile
    ========================================================================== */
 
 function openAccumCellDetailModal(studentId, catId) {
@@ -1949,7 +1630,7 @@ function openAccumCellDetailModal(studentId, catId) {
   if (!student || !cat) return;
 
   const tData = getActiveSessionsContainer(group);
-  const accumData = computeAccumulatedData(group, tData, false);
+  const accumData = computeAccumulatedData(group, tData);
   const stAccum = accumData.students[studentId];
   const marksList = (stAccum && stAccum.categories[catId]) ? stAccum.categories[catId] : [];
   const negCount = marksList.filter(m => m.type !== 'pos').length;
@@ -2011,6 +1692,7 @@ window.deleteMarkFromFinalizedSession = function(studentId, catId, sessionNum) {
   if (!sess || !sess.marks || !sess.marks[studentId] || !Array.isArray(sess.marks[studentId][catId])) return;
 
   delete sess.marks[studentId][catId];
+  sess.finalizedAt = Date.now();
 
   saveStateToLocal();
   renderApp();
@@ -2025,7 +1707,7 @@ function openAccumFaltesDetailModal(studentId) {
   if (!student) return;
 
   const tData = getActiveSessionsContainer(group);
-  const accumData = computeAccumulatedData(group, tData, false);
+  const accumData = computeAccumulatedData(group, tData);
   const stAccum = accumData.students[studentId];
   const absencesList = (stAccum && stAccum.absences) ? stAccum.absences : [];
 
@@ -2090,11 +1772,9 @@ function openStudentProfileModal(studentId) {
   if (!student) return;
 
   const tData = getActiveSessionsContainer(group);
-  const accumData = computeAccumulatedData(group, tData, includeLiveDraftInChart);
+  const accumData = computeAccumulatedData(group, tData);
   const stAccum = accumData.students[studentId];
   if (!stAccum) return;
-
-  const consolidation = computeStudentConsolidation(studentId, group, includeLiveDraftInChart);
 
   document.getElementById('studentProfileTitle').textContent =
     `Fitxa de l'Alumne: ${student.name} (${group.name})`;
@@ -2129,15 +1809,6 @@ function openStudentProfileModal(studentId) {
     : '<span style="color:var(--text-secondary); font-size:0.82rem;">Cap falta d’assistència</span>';
 
   document.getElementById('studentProfileBody').innerHTML = `
-    <div style="border:1px solid var(--border-medium); padding:0.75rem; margin-bottom:0.95rem; background:#ffffff;">
-      <div style="font-size:0.68rem; font-weight:800; text-transform:uppercase; letter-spacing:0.08em; color:var(--text-secondary); margin-bottom:0.55rem;">
-        Nivell Consolidat en Temps Real (3 Blocs)
-      </div>
-      <div class="three-bar-chart">
-        ${renderThreeBarChartHtml(consolidation, false)}
-      </div>
-    </div>
-
     <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:0.55rem; margin-bottom:0.95rem;">
       <div style="background:#ffe4e6; color:#be123c; padding:0.55rem; border-radius:var(--radius-md); text-align:center;">
         <div style="font-size:1.25rem; font-weight:800;">${stAccum.absences.length}</div>
@@ -2250,133 +1921,6 @@ window.removeStudentFromActiveGroup = function(studentId) {
 };
 
 /* ==========================================================================
-   PRÀCTICA MOTRIU INTERACTIONS (Add/Edit Items, 1-Tap Cycle 1..4, Detail Modal)
-   ========================================================================== */
-function addPracticeItem(customTitle = null) {
-  const group = getActiveGroup();
-  if (!group) {
-    showToast('Primer crea o selecciona un curs.');
-    return;
-  }
-  const title = (customTitle !== null ? customTitle : prompt('Nom de l’ítem o activitat de Pràctica Motriu (ex: Desplaçaments, Salts, Joc col·lectiu):', '') || '').trim();
-  if (!title) return;
-
-  const practice = getActivePracticeContainer(group);
-  practice.items.push({
-    id: uid('pm'),
-    title,
-    date: getTodayISO(),
-    createdAt: Date.now()
-  });
-
-  saveStateToLocal();
-  renderApp();
-  showToast(`✓ Ítem motriu "${title}" afegit!`, 'success');
-}
-
-function editOrDeletePracticeItem(itemId) {
-  const group = getActiveGroup();
-  if (!group) return;
-  const practice = getActivePracticeContainer(group);
-  const item = practice.items.find(i => i.id === itemId);
-  if (!item) return;
-
-  const nextTitle = prompt(`Editar nom de l'ítem motriu (deixa-ho buit o escriu ELIMINAR per esborrar-lo):`, item.title);
-  if (nextTitle === null) return;
-  const trimmed = nextTitle.trim();
-  if (!trimmed || trimmed.toUpperCase() === 'ELIMINAR') {
-    if (!confirm(`Segur que vols eliminar l'ítem "${item.title}" i les seues valoracions?`)) return;
-    practice.items = practice.items.filter(i => i.id !== itemId);
-    Object.keys(practice.scores || {}).forEach(stId => {
-      if (practice.scores[stId]) delete practice.scores[stId][itemId];
-    });
-    saveStateToLocal();
-    renderApp();
-    showToast(`Ítem "${item.title}" eliminat.`);
-    return;
-  }
-  item.title = trimmed;
-  saveStateToLocal();
-  renderApp();
-}
-
-function setPracticeScore(studentId, itemId, level, note = null) {
-  const group = getActiveGroup();
-  if (!group) return;
-  const practice = getActivePracticeContainer(group);
-  if (!practice.scores[studentId]) practice.scores[studentId] = {};
-
-  if (!level || level < 1 || level > 4) {
-    delete practice.scores[studentId][itemId];
-  } else {
-    const prev = practice.scores[studentId][itemId] || {};
-    practice.scores[studentId][itemId] = {
-      level: Number(level),
-      note: note !== null ? String(note).trim() : (prev.note || ''),
-      updatedAt: Date.now()
-    };
-  }
-  saveStateToLocal();
-  renderApp();
-}
-
-function cyclePracticeScore(studentId, itemId) {
-  if (Date.now() < suppressNextCellClickUntil) return;
-  const group = getActiveGroup();
-  if (!group) return;
-  const practice = getActivePracticeContainer(group);
-  const cur = practice.scores[studentId] && practice.scores[studentId][itemId];
-  const curLv = cur ? Number(cur.level || 0) : 0;
-  const nextLv = curLv >= 4 ? 0 : (curLv + 1);
-  setPracticeScore(studentId, itemId, nextLv);
-}
-
-function openPracticeCellModal(studentId, itemId) {
-  const group = getActiveGroup();
-  if (!group) return;
-  const student = group.students.find(s => s.id === studentId);
-  const practice = getActivePracticeContainer(group);
-  const item = practice.items.find(i => i.id === itemId);
-  if (!student || !item) return;
-
-  const existing = (practice.scores[studentId] && practice.scores[studentId][itemId]) || null;
-  const lv = existing ? Number(existing.level || 0) : 0;
-
-  activePracticeCellContext = { studentId, itemId, pickedLevel: lv };
-  document.getElementById('practiceCellModalTitle').textContent = `Pràctica Motriu · ${item.title}`;
-  document.getElementById('practiceCellModalSubtitle').textContent = `${student.name} (${group.name})`;
-  document.getElementById('practiceCellNoteInput').value = existing && existing.note ? existing.note : '';
-
-  updatePracticePickerUI(lv);
-  openModal('modalPracticeCell');
-}
-
-function updatePracticePickerUI(pickedLevel) {
-  document.querySelectorAll('#practiceLevelPicker [data-pick-lv]').forEach(btn => {
-    const lv = Number(btn.getAttribute('data-pick-lv'));
-    btn.classList.toggle('active', lv === Number(pickedLevel));
-  });
-}
-
-function savePracticeCellModal() {
-  if (!activePracticeCellContext) return;
-  const { studentId, itemId, pickedLevel } = activePracticeCellContext;
-  const note = document.getElementById('practiceCellNoteInput').value.trim();
-  const finalLv = pickedLevel >= 1 && pickedLevel <= 4 ? pickedLevel : 3;
-  setPracticeScore(studentId, itemId, finalLv, note);
-  activePracticeCellContext = null;
-  closeModal('modalPracticeCell');
-}
-
-function clearPracticeCellModal() {
-  if (!activePracticeCellContext) return;
-  const { studentId, itemId } = activePracticeCellContext;
-  setPracticeScore(studentId, itemId, 0);
-  activePracticeCellContext = null;
-  closeModal('modalPracticeCell');
-}
-
-/* ==========================================================================
    VOICE COMMAND ASSISTANT (Audio -> Structured Actions -> Confirm / Undo)
    ========================================================================== */
 function setVoiceRecordingBanner(visible, statusTitle = '', liveText = '') {
@@ -2384,13 +1928,11 @@ function setVoiceRecordingBanner(visible, statusTitle = '', liveText = '') {
   const titleEl = document.getElementById('voiceRecStatusTitle');
   const textEl = document.getElementById('voiceRecLiveText');
   const mainBtn = document.getElementById('btnVoiceCommandMain');
-  const pracBtn = document.getElementById('btnVoiceCommandPractice');
 
   if (banner) banner.style.display = visible ? 'flex' : 'none';
   if (titleEl && statusTitle) titleEl.innerHTML = statusTitle;
   if (textEl && liveText) textEl.textContent = liveText;
   if (mainBtn) mainBtn.classList.toggle('is-recording', visible);
-  if (pracBtn) pracBtn.classList.toggle('is-recording', visible);
 }
 
 function formatRecSeconds(sec) {
@@ -2520,7 +2062,6 @@ async function sendActiveVoiceCommand() {
     setVoiceRecordingBanner(false);
     return;
   }
-  const practice = getActivePracticeContainer(group);
 
   if (session.kind === 'speech') {
     const transcript = session.session.getText();
@@ -2566,13 +2107,11 @@ async function sendActiveVoiceCommand() {
         audioBase64: audio.base64,
         mimeType: audio.mimeType,
         students: group.students,
-        categories: CATEGORIES,
-        practiceItems: practice.items || []
+        categories: CATEGORIES
       });
       setVoiceRecordingBanner(false);
       handleVoiceCommandParsed(result, group);
     } catch (netErr) {
-      // If network error, save audio to offline queue so nothing from class is ever lost
       const msg = String(netErr && netErr.message ? netErr.message : netErr);
       if (/fetch|network|offline|timeout/i.test(msg)) {
         await window.VoiceAssistant.enqueueOfflineAudio({
@@ -2600,7 +2139,6 @@ async function sendActiveVoiceCommand() {
 
 async function runVoiceTextCommand(text, group = getActiveGroup()) {
   if (!group || !window.VoiceAssistant) return;
-  const practice = getActivePracticeContainer(group);
   const cfg = window.VoiceAssistant.loadVoiceConfig();
   const mode = window.VoiceAssistant.getActiveMode(cfg);
 
@@ -2613,16 +2151,14 @@ async function runVoiceTextCommand(text, group = getActiveGroup()) {
         mode: 'command',
         textInput: text,
         students: group.students,
-        categories: CATEGORIES,
-        practiceItems: practice.items || []
+        categories: CATEGORIES
       });
     } else {
-      result = window.VoiceAssistant.parseLocalVoiceCommand(text, group.students, CATEGORIES, practice.items || []);
+      result = window.VoiceAssistant.parseLocalVoiceCommand(text, group.students, CATEGORIES, []);
     }
     handleVoiceCommandParsed(result, group);
   } catch (err) {
-    // Graceful fallback to local parser if AI call fails
-    const fallback = window.VoiceAssistant.parseLocalVoiceCommand(text, group.students, CATEGORIES, practice.items || []);
+    const fallback = window.VoiceAssistant.parseLocalVoiceCommand(text, group.students, CATEGORIES, []);
     handleVoiceCommandParsed(fallback, group);
   }
 }
@@ -2652,15 +2188,13 @@ function handleVoiceCommandParsed(result, group = getActiveGroup()) {
   // Otherwise open crisp confirmation & disambiguation modal
   pendingVoiceTranscript = transcript;
   pendingVoiceActions = actions.map(a => ({
-    action: a.action || 'mark',
+    action: (a.action === 'absence' || a.action === 'unmark') ? a.action : 'mark',
     studentId: a.studentId || '',
     spokenName: a.spokenName || '',
     ambiguousIds: Array.isArray(a.ambiguousIds) ? a.ambiguousIds : [],
     catId: CATEGORIES.some(c => c.id === a.catId) ? a.catId : 'normes',
     markType: a.markType === 'pos' ? 'pos' : 'neg',
     absent: a.absent !== false,
-    practiceItemId: a.practiceItemId || '',
-    level: Number(a.level) >= 1 && Number(a.level) <= 4 ? Number(a.level) : 3,
     note: a.note || ''
   }));
 
@@ -2678,9 +2212,6 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
   const container = document.getElementById('voiceReviewActionsList');
   const applyBtn = document.getElementById('btnApplyVoiceActions');
   if (!container || !group) return;
-
-  const practice = getActivePracticeContainer(group);
-  const practiceItems = practice.items || [];
 
   if (pendingVoiceActions.length === 0) {
     container.innerHTML = `<p style="font-size:0.82rem; color:var(--text-secondary); text-align:center; padding:0.75rem;">Cap acció pendent.</p>`;
@@ -2711,44 +2242,20 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
       <option value="absence_true" ${act.action === 'absence' && act.absent !== false ? 'selected' : ''}>⬜ Marcar absent</option>
       <option value="absence_false" ${act.action === 'absence' && act.absent === false ? 'selected' : ''}>✓ Marcar present</option>
       <option value="unmark" ${act.action === 'unmark' ? 'selected' : ''}>✕ Desmarcar conducta</option>
-      ${practiceItems.length > 0 ? `<option value="practice" ${act.action === 'practice' ? 'selected' : ''}>🏃 Pràctica Motriu (1–4)</option>` : ''}
     `;
 
     const catOptions = CATEGORIES.map(c =>
       `<option value="${c.id}" ${c.id === act.catId ? 'selected' : ''}>${c.label} (${c.groupLabel})</option>`
     ).join('');
 
-    const practiceOptions = practiceItems.map(p =>
-      `<option value="${p.id}" ${p.id === act.practiceItemId ? 'selected' : ''}>${escapeHtml(p.title)}</option>`
-    ).join('');
-
-    let extraFieldHtml = '';
-    if (act.action === 'mark' || act.action === 'unmark') {
-      extraFieldHtml = `
+    const extraFieldHtml = (act.action === 'mark' || act.action === 'unmark')
+      ? `
         <div>
           <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary);">Categoria:</label>
           <select class="form-select" style="padding:0.32rem 0.5rem; font-size:0.78rem;" data-va-idx="${idx}" data-va-field="catId">${catOptions}</select>
         </div>
-      `;
-    } else if (act.action === 'practice' && practiceItems.length > 0) {
-      extraFieldHtml = `
-        <div style="display:grid; grid-template-columns:2fr 1fr; gap:0.35rem;">
-          <div>
-            <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary);">Ítem motriu:</label>
-            <select class="form-select" style="padding:0.32rem 0.5rem; font-size:0.78rem;" data-va-idx="${idx}" data-va-field="practiceItemId">${practiceOptions}</select>
-          </div>
-          <div>
-            <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary);">Nivell:</label>
-            <select class="form-select" style="padding:0.32rem 0.5rem; font-size:0.78rem;" data-va-idx="${idx}" data-va-field="level">
-              <option value="1" ${act.level === 1 ? 'selected' : ''}>1 Inicial</option>
-              <option value="2" ${act.level === 2 ? 'selected' : ''}>2 En procés</option>
-              <option value="3" ${act.level === 3 ? 'selected' : ''}>3 Avançat</option>
-              <option value="4" ${act.level === 4 ? 'selected' : ''}>4 Consolidat</option>
-            </select>
-          </div>
-        </div>
-      `;
-    }
+      `
+      : '';
 
     return `
       <div class="voice-action-card ${hasWarn ? 'has-warning' : ''}">
@@ -2772,7 +2279,7 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
 
         ${extraFieldHtml}
 
-        ${(act.action === 'mark' || act.action === 'practice') ? `
+        ${act.action === 'mark' ? `
           <div>
             <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary);">Motiu / Observació:</label>
             <input type="text" class="form-input" style="padding:0.32rem 0.5rem; font-size:0.78rem;" value="${escapeHtml(act.note || '')}" data-va-idx="${idx}" data-va-field="note" placeholder="Motiu..." />
@@ -2786,14 +2293,12 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
 function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast = false) {
   if (!group || !Array.isArray(actions) || actions.length === 0) return;
 
-  // Snapshot before applying so Undo restores 100% cleanly
   voiceUndoSnapshot = JSON.stringify(state);
 
   const { data: sessionObj } = getCurrentDailySessionObj();
   if (!Array.isArray(sessionObj.absences)) sessionObj.absences = [];
   if (!sessionObj.marks) sessionObj.marks = {};
   const detectedDate = sessionObj.date || getTodayISO();
-  const practice = getActivePracticeContainer(group);
 
   let appliedCount = 0;
 
@@ -2820,23 +2325,7 @@ function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast 
       return;
     }
 
-    if (act.action === 'practice') {
-      const itemId = act.practiceItemId || (practice.items[0] && practice.items[0].id);
-      if (itemId) {
-        if (!practice.scores[act.studentId]) practice.scores[act.studentId] = {};
-        practice.scores[act.studentId][itemId] = {
-          level: Math.min(4, Math.max(1, Number(act.level || 3))),
-          note: (act.note || '').trim(),
-          updatedAt: Date.now()
-        };
-        appliedCount += 1;
-      }
-      return;
-    }
-
-    // Default: 'mark' (neg red or pos green)
     const catId = CATEGORIES.some(c => c.id === act.catId) ? act.catId : 'normes';
-    // Ensure student is not locked as absent if we are explicitly marking conduct
     const absIdx = sessionObj.absences.indexOf(act.studentId);
     if (absIdx !== -1) sessionObj.absences.splice(absIdx, 1);
 
@@ -2905,7 +2394,6 @@ async function processOfflineVoiceQueue() {
     return;
   }
 
-  // Switch context to that audio's group/session so it lands in the exact right class!
   state.activeGroupId = group.id;
   state.activeSessionNum = Number(first.sessionNum || state.activeSessionNum);
   isCoursesHomeOpen = false;
@@ -2913,15 +2401,13 @@ async function processOfflineVoiceQueue() {
 
   showToast(`Processant àudio pendent de ${group.name}...`);
   try {
-    const practice = getActivePracticeContainer(group);
     const res = await window.VoiceAssistant.processAudioPayload({
       supabaseClient,
       mode: 'command',
       audioBase64: first.base64,
       mimeType: first.mimeType,
       students: group.students,
-      categories: CATEGORIES,
-      practiceItems: practice.items || []
+      categories: CATEGORIES
     });
     await window.VoiceAssistant.removeOfflineAudio(first.id);
     await refreshVoiceOfflineQueueBadge();
@@ -2932,12 +2418,11 @@ async function processOfflineVoiceQueue() {
 }
 
 /* ==========================================================================
-   SETTINGS TABS (Groups · Voice AI · Eval Ranges · Backup)
+   SETTINGS TABS (Groups · Voice AI · Backup)
    ========================================================================== */
 window.openSettingsTab = function(tabName = 'groups') {
   renderGroupsManagementModal();
   renderVoiceSettingsForm();
-  renderEvalRangesForm();
 
   document.querySelectorAll('[data-settings-tab]').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-settings-tab') === tabName);
@@ -2945,7 +2430,6 @@ window.openSettingsTab = function(tabName = 'groups') {
   const panels = {
     groups: 'settingsPanelGroups',
     voice: 'settingsPanelVoice',
-    ranges: 'settingsPanelRanges',
     backup: 'settingsPanelBackup'
   };
   Object.keys(panels).forEach(k => {
@@ -2985,43 +2469,6 @@ function saveVoiceSettingsForm() {
     autoApply
   });
   showToast('✓ Configuració de veu guardada!', 'success');
-}
-
-function renderEvalRangesForm() {
-  const cfg = getEvalConfig();
-  const setVal = (id, val) => {
-    const el = document.getElementById(id);
-    if (el) el.value = String(val);
-  };
-  setVal('rngBenConsolidat', cfg.benestar.maxConsolidat);
-  setVal('rngBenAvancat', cfg.benestar.maxAvancat);
-  setVal('rngBenEnProces', cfg.benestar.maxEnProces);
-  setVal('rngActConsolidat', cfg.actitud.maxConsolidat);
-  setVal('rngActAvancat', cfg.actitud.maxAvancat);
-  setVal('rngActEnProces', cfg.actitud.maxEnProces);
-  setVal('rngPosWeightSelect', cfg.posWeight);
-}
-
-function saveEvalRangesForm() {
-  const bC = Math.max(0, Number(document.getElementById('rngBenConsolidat').value || 0));
-  const bA = Math.max(bC + 1, Number(document.getElementById('rngBenAvancat').value || bC + 1));
-  const bP = Math.max(bA + 1, Number(document.getElementById('rngBenEnProces').value || bA + 1));
-
-  const aC = Math.max(0, Number(document.getElementById('rngActConsolidat').value || 0));
-  const aA = Math.max(aC + 1, Number(document.getElementById('rngActAvancat').value || aC + 1));
-  const aP = Math.max(aA + 1, Number(document.getElementById('rngActEnProces').value || aA + 1));
-
-  const posWeight = Number(document.getElementById('rngPosWeightSelect').value);
-
-  state.evalConfig = {
-    benestar: { maxConsolidat: bC, maxAvancat: bA, maxEnProces: bP },
-    actitud: { maxConsolidat: aC, maxAvancat: aA, maxEnProces: aP },
-    posWeight: Number.isFinite(posWeight) ? posWeight : 1
-  };
-  saveStateToLocal();
-  renderEvalRangesForm();
-  renderApp();
-  showToast('✓ Rangs objectius guardats i gràfiques actualitzades!', 'success');
 }
 
 function exportBackupJson() {
@@ -3142,7 +2589,6 @@ function initEventListeners() {
     const tData = getActiveSessionsContainer();
     state.activeSessionNum = getNextAvailableSessionNum(tData);
     state.activeView = 'daily';
-    chartTargetStudentId = '__group__';
     isCoursesHomeOpen = false;
     saveStateToLocal(true);
     renderApp();
@@ -3170,7 +2616,6 @@ function initEventListeners() {
     state.activeGroupId = e.target.value;
     const tData = getActiveSessionsContainer();
     state.activeSessionNum = getNextAvailableSessionNum(tData);
-    chartTargetStudentId = '__group__';
     saveStateToLocal(true);
     renderApp();
   });
@@ -3185,12 +2630,6 @@ function initEventListeners() {
       saveStateToLocal(true);
       renderApp();
     }
-  });
-
-  document.getElementById('btnTogglePracticeView').addEventListener('click', () => {
-    state.activeView = state.activeView === 'practice' ? 'daily' : 'practice';
-    saveStateToLocal(true);
-    renderApp();
   });
 
   document.getElementById('btnToggleViewMode').addEventListener('click', () => {
@@ -3210,21 +2649,6 @@ function initEventListeners() {
     renderApp();
   });
 
-  // ---- REAL-TIME 3-BAR CHART CONTROLS ----
-  document.getElementById('chartTargetSelect').addEventListener('change', (e) => {
-    chartTargetStudentId = e.target.value || '__group__';
-    renderRealtimeChartPanel(getActiveGroup());
-  });
-
-  document.getElementById('chkIncludeLiveDraft').addEventListener('change', (e) => {
-    includeLiveDraftInChart = Boolean(e.target.checked);
-    renderRealtimeChartPanel(getActiveGroup());
-  });
-
-  document.getElementById('btnOpenRangesFromChart').addEventListener('click', () => {
-    openSettingsTab('ranges');
-  });
-
   // ---- DAILY & ACCUMULATED FOOTER ACTIONS ----
   document.getElementById('btnFinalizeSessionEnd').addEventListener('click', openFinalizeSessionModal);
   document.getElementById('btnConfirmFinalizeSession').addEventListener('click', confirmFinalizeCurrentSession);
@@ -3236,7 +2660,6 @@ function initEventListeners() {
 
   // ---- VOICE COMMAND CONTROLS ----
   document.getElementById('btnVoiceCommandMain').addEventListener('click', startOrStopVoiceCommand);
-  document.getElementById('btnVoiceCommandPractice').addEventListener('click', startOrStopVoiceCommand);
   document.getElementById('btnVoiceRecCancel').addEventListener('click', cancelActiveVoiceCommand);
   document.getElementById('btnVoiceRecSend').addEventListener('click', sendActiveVoiceCommand);
   document.getElementById('btnVoiceOfflineQueue').addEventListener('click', processOfflineVoiceQueue);
@@ -3270,14 +2693,9 @@ function initEventListeners() {
       else if (val === 'absence_true') { act.action = 'absence'; act.absent = true; }
       else if (val === 'absence_false') { act.action = 'absence'; act.absent = false; }
       else if (val === 'unmark') { act.action = 'unmark'; }
-      else if (val === 'practice') { act.action = 'practice'; }
       renderVoiceReviewActions(getActiveGroup());
     } else if (field === 'catId') {
       act.catId = el.value;
-    } else if (field === 'practiceItemId') {
-      act.practiceItemId = el.value;
-    } else if (field === 'level') {
-      act.level = Number(el.value);
     }
   });
 
@@ -3292,92 +2710,6 @@ function initEventListeners() {
   document.getElementById('btnApplyVoiceActions').addEventListener('click', () => {
     applyVoiceActionsList(pendingVoiceActions, getActiveGroup(), true);
   });
-
-  // ---- PRÀCTICA MOTRIU CONTROLS ----
-  document.getElementById('btnAddPracticeItem').addEventListener('click', () => addPracticeItem(null));
-  document.getElementById('btnPracticeToAccum').addEventListener('click', () => {
-    state.activeView = 'accum';
-    saveStateToLocal(true);
-    renderApp();
-  });
-
-  const practiceContainer = document.getElementById('practiceTableContainer');
-  let practiceLongPressTimer = null;
-  let practicePressStart = null;
-
-  practiceContainer.addEventListener('pointerdown', (e) => {
-    const scoreCell = e.target.closest('[data-practice-student][data-practice-item]');
-    if (!scoreCell) return;
-    practicePressStart = { x: e.clientX, y: e.clientY };
-    const stId = scoreCell.getAttribute('data-practice-student');
-    const itemId = scoreCell.getAttribute('data-practice-item');
-    practiceLongPressTimer = setTimeout(() => {
-      suppressNextCellClickUntil = Date.now() + 450;
-      if (navigator.vibrate) { try { navigator.vibrate(25); } catch {} }
-      openPracticeCellModal(stId, itemId);
-    }, 420);
-  });
-
-  practiceContainer.addEventListener('pointermove', (e) => {
-    if (!practiceLongPressTimer || !practicePressStart) return;
-    if (Math.hypot(e.clientX - practicePressStart.x, e.clientY - practicePressStart.y) > 10) {
-      clearTimeout(practiceLongPressTimer);
-      practiceLongPressTimer = null;
-    }
-  });
-
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => {
-    practiceContainer.addEventListener(ev, () => {
-      if (practiceLongPressTimer) {
-        clearTimeout(practiceLongPressTimer);
-        practiceLongPressTimer = null;
-      }
-    });
-  });
-
-  practiceContainer.addEventListener('contextmenu', (e) => {
-    const scoreCell = e.target.closest('[data-practice-student][data-practice-item]');
-    if (!scoreCell) return;
-    e.preventDefault();
-    openPracticeCellModal(
-      scoreCell.getAttribute('data-practice-student'),
-      scoreCell.getAttribute('data-practice-item')
-    );
-  });
-
-  practiceContainer.addEventListener('click', (e) => {
-    const quickBtn = e.target.closest('[data-quick-practice-item]');
-    if (quickBtn) {
-      addPracticeItem(quickBtn.getAttribute('data-quick-practice-item'));
-      return;
-    }
-    const editTh = e.target.closest('[data-edit-practice-item]');
-    if (editTh) {
-      editOrDeletePracticeItem(editTh.getAttribute('data-edit-practice-item'));
-      return;
-    }
-    const profileCell = e.target.closest('[data-profile-student]');
-    if (profileCell) {
-      openStudentProfileModal(profileCell.getAttribute('data-profile-student'));
-      return;
-    }
-    const scoreCell = e.target.closest('[data-practice-student][data-practice-item]');
-    if (scoreCell) {
-      cyclePracticeScore(
-        scoreCell.getAttribute('data-practice-student'),
-        scoreCell.getAttribute('data-practice-item')
-      );
-    }
-  });
-
-  document.getElementById('practiceLevelPicker').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-pick-lv]');
-    if (!btn || !activePracticeCellContext) return;
-    activePracticeCellContext.pickedLevel = Number(btn.getAttribute('data-pick-lv'));
-    updatePracticePickerUI(activePracticeCellContext.pickedLevel);
-  });
-  document.getElementById('btnSavePracticeCell').addEventListener('click', savePracticeCellModal);
-  document.getElementById('btnClearPracticeCell').addEventListener('click', clearPracticeCellModal);
 
   // ---- NOTE MODAL ACTIONS (Red/Green toggle + Audio Dictation + Save) ----
   document.getElementById('btnNoteTypeNeg').addEventListener('click', () => {
@@ -3400,7 +2732,7 @@ function initEventListeners() {
     }
   });
 
-  // ---- SETTINGS TABS, VOICE CONFIG, RANGES & BACKUP ----
+  // ---- SETTINGS TABS, VOICE CONFIG & BACKUP ----
   document.querySelectorAll('[data-settings-tab]').forEach(btn => {
     btn.addEventListener('click', () => {
       openSettingsTab(btn.getAttribute('data-settings-tab'));
@@ -3425,15 +2757,6 @@ function initEventListeners() {
     state.activeView = 'daily';
     renderApp();
     await runVoiceTextCommand(txt, group);
-  });
-
-  document.getElementById('btnSaveEvalRanges').addEventListener('click', saveEvalRangesForm);
-  document.getElementById('btnResetEvalRanges').addEventListener('click', () => {
-    state.evalConfig = getDefaultEvalConfig();
-    saveStateToLocal();
-    renderEvalRangesForm();
-    renderApp();
-    showToast('Rangs restablerts als valors per defecte.');
   });
 
   document.getElementById('btnExportBackupJson').addEventListener('click', exportBackupJson);
@@ -3637,12 +2960,16 @@ function initEventListeners() {
     const newGrp = {
       id: uid('grup'),
       name,
+      createdAt: Date.now(),
       students: [],
       trimestres: {
         '1r': { sessions: {}, drafts: {} }
       }
     };
     state.groups.push(newGrp);
+    if (state.deletedGroups && state.deletedGroups[newGrp.id]) {
+      delete state.deletedGroups[newGrp.id];
+    }
     state.activeGroupId = newGrp.id;
     state.activeSessionNum = 1;
     input.value = '';
@@ -3670,6 +2997,8 @@ function initEventListeners() {
     const grp = getActiveGroup();
     if (!grp) return;
     if (!confirm(`Segur que vols eliminar el grup "${grp.name}" i tots els seus registres?`)) return;
+    if (!state.deletedGroups) state.deletedGroups = {};
+    state.deletedGroups[grp.id] = Date.now();
     state.groups = state.groups.filter(g => g.id !== grp.id);
     state.activeGroupId = state.groups.length > 0 ? state.groups[0].id : '';
     saveStateToLocal();
@@ -3734,6 +3063,7 @@ function initSupabaseAuth() {
   supabaseClient.auth.getSession().then(({ data }) => {
     currentUser = (data && data.session && data.session.user) ? data.session.user : null;
     updateAccountStatusUI();
+    renderApp();
     if (currentUser && navigator.onLine !== false) {
       syncWithSupabaseAccount(true);
     }
@@ -3744,6 +3074,7 @@ function initSupabaseAuth() {
     currentUser = (session && session.user) ? session.user : null;
     updateAccountStatusUI();
     if (currentUser && currentUser.id !== prevUserId && navigator.onLine !== false) {
+      renderApp();
       syncWithSupabaseAccount(true);
     }
   });

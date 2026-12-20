@@ -84,9 +84,6 @@ Deno.serve(async (req) => {
       const catsText = categories
         .map((c: { id: string; label: string; groupLabel: string }) => `- ${c.id} (${c.label} - ${c.groupLabel})`)
         .join('\n');
-      const practiceText = practiceItems.length
-        ? practiceItems.map((p: { id: string; title: string }) => `- ${p.id}: ${p.title}`).join('\n')
-        : '(Cap ítem de pràctica motriu creat encara)';
 
       parts.push({
         text: `Ets l'assistent de veu intel·ligent de l'app "REGISTRE EF" d'un professor d'Educació Física.
@@ -109,9 +106,6 @@ Guia ràpida de categories:
 - germanor: companyonia, respecte als companys, riure's d'algú, burlar-se, insultar, empènyer, ajudar un company
 - material: material esportiu, pilotes, cons, matalassos, recollir o maltractar material
 
-ÍTEMS DE PRÀCTICA MOTRIU DEL TRIMESTRE:
-${practiceText}
-
 REGLES ESTRICTES:
 1. Un mateix àudio pot contenir UNA o MÚLTIPLES accions (ex: dues absències + un punt roig + un punt verd).
 2. Tipus d'accions possibles en l'array "actions":
@@ -122,7 +116,6 @@ REGLES ESTRICTES:
      - Dedueix automàticament la millor categoria ("catId") encara que el mestre no diga el nom de la columna.
    - "absence": marcar alumne absent ("absent": true) o present ("absent": false).
    - "unmark": llevar una marca d'una categoria ("catId").
-   - "practice": valorar un alumne en Pràctica Motriu amb "level" del 1 al 4 (1=Inicial, 2=En procés, 3=Avançat, 4=Consolidat), "practiceItemId" (o el més paregut de la llista) i "note" opcional.
 3. Si el nom que diu el mestre coincideix amb MÉS D'UN alumne del llistat (ex: dos "Marc"), posa el més probable en "studentId" i afegeix TOTS els ids candidats en "ambiguousIds".
 4. Si no trobes cap alumne coincident, deixa "studentId": "" i indica el nom escoltat en "spokenName".
 5. Respon ÚNICAMENT amb JSON vàlid seguint aquesta estructura exacta:
@@ -130,15 +123,13 @@ REGLES ESTRICTES:
   "transcript": "transcripció fidel del que s'ha escoltat",
   "actions": [
     {
-      "action": "mark" | "absence" | "unmark" | "practice",
+      "action": "mark" | "absence" | "unmark",
       "studentId": "id_alumne_o_buit",
       "spokenName": "nom escoltat",
       "ambiguousIds": [],
       "catId": "id_categoria_si_aplica",
       "markType": "neg" | "pos",
       "absent": true,
-      "practiceItemId": "id_item_si_aplica",
-      "level": 4,
       "note": "motiu breu i clar"
     }
   ]

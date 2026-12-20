@@ -334,15 +334,12 @@
   // =========================================================================
   // GEMINI MULTIMODAL PROMPT BUILDER & DIRECT CLIENT CALL
   // =========================================================================
-  function buildGeminiCommandPrompt({ students, categories, practiceItems, language }) {
+  function buildGeminiCommandPrompt({ students, categories, language }) {
     const anon = anonymizeStudents(students);
     const rosterText = anon.map((s) => `- ${s.id}: ${s.label}`).join('\n');
     const catsText = (categories || [])
       .map((c) => `- ${c.id} (${c.label} - ${c.groupLabel})`)
       .join('\n');
-    const practiceText = (practiceItems && practiceItems.length)
-      ? practiceItems.map((p) => `- ${p.id}: ${p.title}`).join('\n')
-      : '(Cap ítem de pràctica motriu creat encara)';
 
     return `Ets l'assistent de veu intel·ligent de l'app "REGISTRE EF" d'un professor d'Educació Física.
 Escolta l'àudio (o llig el text) del mestre parlant durant la classe (pot parlar en valencià/català, castellà o mesclant-los; idioma preferent: ${language}) i transforma el que diu en ordres estructurades JSON.
@@ -364,9 +361,6 @@ Guia ràpida de categories:
 - germanor: companyonia, respecte als companys, riure's d'algú, burlar-se, insultar, empènyer, pegar, ajudar un company
 - material: material esportiu, pilotes, cons, matalassos, cuidar o recollir material
 
-ÍTEMS DE PRÀCTICA MOTRIU DEL TRIMESTRE:
-${practiceText}
-
 REGLES ESTRICTES:
 1. Un mateix àudio pot contenir UNA o MÚLTIPLES accions.
 2. Accions possibles en l'array "actions":
@@ -377,7 +371,6 @@ REGLES ESTRICTES:
      - Dedueix la categoria més adequada ("catId") encara que el mestre no l'esmente explícitament.
    - "absence": marcar alumne absent ("absent": true) o present ("absent": false).
    - "unmark": llevar una marca d'una categoria ("catId").
-   - "practice": valorar un alumne en Pràctica Motriu amb "level" (1=Inicial, 2=En procés, 3=Avançat, 4=Consolidat), "practiceItemId" i "note" opcional.
 3. Si el nom escoltat coincideix amb MÉS D'UN alumne (ex: dos "Marc"), posa el més probable en "studentId" i posa TOTS els ids coincidents en "ambiguousIds".
 4. Si no trobes cap alumne coincident, deixa "studentId": "" i posa el nom escoltat en "spokenName".
 5. Respon NOMÉS amb JSON vàlid:
@@ -385,15 +378,13 @@ REGLES ESTRICTES:
   "transcript": "transcripció fidel del que s'ha escoltat",
   "actions": [
     {
-      "action": "mark" | "absence" | "unmark" | "practice",
+      "action": "mark" | "absence" | "unmark",
       "studentId": "",
       "spokenName": "",
       "ambiguousIds": [],
       "catId": "germanor",
       "markType": "neg",
       "absent": true,
-      "practiceItemId": "",
-      "level": 4,
       "note": ""
     }
   ]
@@ -648,8 +639,6 @@ REGLES ESTRICTES:
       const isAbsence = /\b(falta|falten|faltan|absent|absents|ausente|ausentes|no ha vingut|no ha venido|no han vingut|no han venido|no esta|no estan)\b/.test(norm);
       const isPresent = /\b(si ha vingut|si ha venido|esta present|esta presente|treu la falta|quita la falta|no falta)\b/.test(norm);
       const isUnmark = /\b(treu|lleva|esborra|quita|borra|desmarca)\b/.test(norm) && !isAbsence;
-      const practiceMatch = norm.match(/\b(practica|motriu|motriz|nivell|nivel|nota|posa-li un|ponle un|un)\s*([1-4])\b/) ||
-        norm.match(/\b(consolidat|consolidado|avancat|avanzado|en proces|en proceso|inicial)\b/);
 
       // Positive vs Negative
       const hasNegation = /\b(no|sense|sin|mai|nunca|mal|malament|poco|poc|roig|rojo|negatiu|negativo)\b/.test(norm);
@@ -683,42 +672,7 @@ REGLES ESTRICTES:
         continue;
       }
 
-      // 2. PRÀCTICA MOTRIU RATING
-      if (practiceMatch && practiceItems && practiceItems.length > 0 && /\b(practica|motriu|motriz|nivell|nivel|consolidat|consolidado|avancat|avanzado|en proces|en proceso|inicial)\b/.test(norm)) {
-        let level = 3;
-        if (practiceMatch[2]) {
-          level = Number(practiceMatch[2]);
-        } else if (/consolidat|consolidado/.test(norm)) level = 4;
-        else if (/avancat|avanzado/.test(norm)) level = 3;
-        else if (/proces|proceso/.test(norm)) level = 2;
-        else if (/inicial/.test(norm)) level = 1;
-
-        // Match practice item by title words
-        let matchedItem = practiceItems[practiceItems.length - 1];
-        for (const pi of practiceItems) {
-          const piNorm = stripAccents(pi.title);
-          if (piNorm && norm.includes(piNorm)) {
-            matchedItem = pi;
-            break;
-          }
-        }
-
-        const targets = found.length > 0 ? found : [{ studentId: '', spokenName: '', ambiguousIds: [] }];
-        targets.forEach((t) => {
-          actions.push({
-            action: 'practice',
-            studentId: t.studentId,
-            spokenName: t.spokenName,
-            ambiguousIds: t.ambiguousIds,
-            practiceItemId: matchedItem.id,
-            level,
-            note: clause,
-          });
-        });
-        continue;
-      }
-
-      // 3. UNMARK
+      // 2. UNMARK
       if (isUnmark) {
         const catId = inferCategoryFromClause(norm);
         const target = found[0] || { studentId: '', spokenName: '', ambiguousIds: [] };
