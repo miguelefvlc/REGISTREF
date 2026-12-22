@@ -18,9 +18,10 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACKS = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3-flash', 'gemini-2.5-flash-lite'];
 
-async function callGemini(geminiApiKey: string, model: string, parts: Array<Record<string, unknown>>) {
+async function callGemini(geminiApiKey: string, model: string, parts: Array<Record<string, unknown>>, skipThinking = false) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
@@ -29,8 +30,12 @@ async function callGemini(geminiApiKey: string, model: string, parts: Array<Reco
     temperature: 0.1,
     responseMimeType: 'application/json',
   };
-  if (/gemini-2\.5-flash/i.test(model)) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  if (!skipThinking) {
+    if (/gemini-2\.5-flash/i.test(model)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    } else if (/gemini-3(\.\d+)?-flash/i.test(model)) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+    }
   }
 
   const res = await fetch(endpoint, {
@@ -41,6 +46,12 @@ async function callGemini(geminiApiKey: string, model: string, parts: Array<Reco
       generationConfig,
     }),
   });
+  if (!res.ok && !skipThinking && res.status === 400) {
+    const cloneTxt = await res.clone().text();
+    if (/thinking/i.test(cloneTxt)) {
+      return callGemini(geminiApiKey, model, parts, true);
+    }
+  }
   return res;
 }
 
@@ -169,16 +180,18 @@ REGLES CRÍTIQUES:
       parts.push({ text: `Ordre del mestre: "${textInput}"` });
     }
 
-    let geminiRes = await callGemini(geminiApiKey, GEMINI_MODEL, parts);
-    if (!geminiRes.ok && (geminiRes.status === 429 || geminiRes.status === 503 || geminiRes.status === 404)) {
-      const fallback = GEMINI_MODEL === 'gemini-2.5-flash-lite' ? 'gemini-2.5-flash' : 'gemini-2.5-flash-lite';
-      geminiRes = await callGemini(geminiApiKey, fallback, parts);
+    const candidates = [GEMINI_MODEL, ...GEMINI_FALLBACKS.filter((m) => m !== GEMINI_MODEL)];
+    let geminiRes: Response | null = null;
+    for (const candidate of candidates) {
+      geminiRes = await callGemini(geminiApiKey, candidate, parts);
+      if (geminiRes.ok) break;
+      if (geminiRes.status !== 404 && geminiRes.status !== 429 && geminiRes.status !== 503 && geminiRes.status !== 400) break;
     }
 
-    if (!geminiRes.ok) {
-      const errText = await geminiRes.text();
+    if (!geminiRes || !geminiRes.ok) {
+      const errText = geminiRes ? await geminiRes.text() : 'Sense resposta';
       return new Response(
-        JSON.stringify({ error: `Error Gemini (${geminiRes.status}): ${errText.slice(0, 220)}` }),
+        JSON.stringify({ error: `Error Gemini (${geminiRes ? geminiRes.status : 502}): ${errText.slice(0, 220)}` }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }

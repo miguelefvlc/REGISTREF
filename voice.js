@@ -14,13 +14,23 @@
   const IDB_NAME = 'REGISTRE_EF_AUDIO_DB';
   const IDB_STORE = 'audio_queue';
 
+  const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+  const GEMINI_FALLBACK_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-3-flash',
+    'gemini-3-flash-preview',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash',
+  ];
+
   // Default configuration stored strictly on local device (never synced to GitHub/cloud)
   function loadVoiceConfig() {
     const defaults = {
       provider: 'auto', // 'auto' | 'edge' | 'gemini' | 'local'
       edgeEnabled: false,
       geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash', // 'gemini-2.5-flash' | 'gemini-2.5-flash-lite'
+      geminiModel: DEFAULT_GEMINI_MODEL,
       language: 'ca-ES', // 'ca-ES' | 'es-ES'
       autoStopOnSilence: true,
       autoApply: false, // Manté la finestra de confirmació activa per defecte fins que el mestre vulga desactivar-la
@@ -28,7 +38,12 @@
     try {
       const raw = localStorage.getItem(VOICE_CFG_KEY);
       if (!raw) return defaults;
-      return { ...defaults, ...JSON.parse(raw) };
+      const parsed = { ...defaults, ...JSON.parse(raw) };
+      // Auto-migrate deprecated 2.5 models for new Google AI Studio keys
+      if (!parsed.geminiModel || /^gemini-2\.[05]-flash/i.test(parsed.geminiModel)) {
+        parsed.geminiModel = DEFAULT_GEMINI_MODEL;
+      }
+      return parsed;
     } catch {
       return defaults;
     }
@@ -589,8 +604,8 @@ REGLES CRÍTIQUES:
 }`;
   }
 
-  async function requestGeminiEndpoint({ apiKey, model, parts }) {
-    const cleanModel = (model || 'gemini-2.5-flash').trim();
+  async function requestGeminiEndpoint({ apiKey, model, parts, skipThinkingConfig = false }) {
+    const cleanModel = (model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//i, '');
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       cleanModel
     )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
@@ -599,9 +614,12 @@ REGLES CRÍTIQUES:
       temperature: 0.1,
       responseMimeType: 'application/json',
     };
-    // Disable thinking on Gemini 2.5 Flash / Flash-Lite for 4x lower latency (~1s response!)
-    if (/gemini-2\.5-flash/i.test(cleanModel)) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    if (!skipThinkingConfig) {
+      if (/gemini-2\.5-flash/i.test(cleanModel)) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      } else if (/gemini-3(\.\d+)?-flash/i.test(cleanModel)) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+      }
     }
 
     const res = await fetch(endpoint, {
@@ -620,6 +638,10 @@ REGLES CRÍTIQUES:
         const parsedErr = JSON.parse(errBody);
         if (parsedErr.error && parsedErr.error.message) msg = parsedErr.error.message;
       } catch {}
+      // If thinkingConfig isn't supported on a specific model variant, retry once cleanly without it
+      if (!skipThinkingConfig && res.status === 400 && /thinking/i.test(msg)) {
+        return requestGeminiEndpoint({ apiKey, model: cleanModel, parts, skipThinkingConfig: true });
+      }
       const err = new Error(msg);
       err.status = res.status;
       throw err;
@@ -628,6 +650,81 @@ REGLES CRÍTIQUES:
     const json = await res.json();
     const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     return JSON.parse(text);
+  }
+
+  function isModelUnavailableError(err) {
+    if (!err) return false;
+    const msg = String(err.message || '');
+    return (
+      err.status === 404 ||
+      err.status === 429 ||
+      err.status === 503 ||
+      /no longer available|not found|not supported|deprecated|invalid model/i.test(msg)
+    );
+  }
+
+  async function discoverAvailableFlashModels(apiKey) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey.trim())}`
+      );
+      if (!res.ok) return [];
+      const json = await res.json();
+      const models = Array.isArray(json.models) ? json.models : [];
+      return models
+        .filter((m) =>
+          m &&
+          typeof m.name === 'string' &&
+          /flash/i.test(m.name) &&
+          !/embedding|tts|image|live|veo|robotics/i.test(m.name) &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent')
+        )
+        .map((m) => m.name.replace(/^models\//i, ''))
+        .sort((a, b) => b.localeCompare(a));
+    } catch {
+      return [];
+    }
+  }
+
+  async function callGeminiWithSmartFallback({ apiKey, preferredModel, parts }) {
+    const startModel = (preferredModel || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//i, '');
+    const tried = new Set();
+    const queue = [startModel, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== startModel)];
+    let lastErr = null;
+
+    for (const candidate of queue) {
+      if (!candidate || tried.has(candidate)) continue;
+      tried.add(candidate);
+      try {
+        const data = await requestGeminiEndpoint({ apiKey, model: candidate, parts });
+        return { data, model: candidate };
+      } catch (err) {
+        lastErr = err;
+        // Stop immediately on invalid API key (401/403 or API_KEY_INVALID)
+        if (err.status === 401 || err.status === 403 || /api key not valid|invalid api key/i.test(String(err.message || ''))) {
+          throw err;
+        }
+        if (!isModelUnavailableError(err)) {
+          throw err;
+        }
+      }
+    }
+
+    // Dynamic model discovery if Google rotates model names in the future
+    const discovered = await discoverAvailableFlashModels(apiKey);
+    for (const candidate of discovered) {
+      if (tried.has(candidate)) continue;
+      tried.add(candidate);
+      try {
+        const data = await requestGeminiEndpoint({ apiKey, model: candidate, parts });
+        return { data, model: candidate };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+
+    throw lastErr || new Error('No s’ha trobat cap model Gemini Flash disponible per a aquesta clau.');
   }
 
   async function callGeminiDirect({ apiKey, model, mode, audioBase64, mimeType, textInput, students, categories, language }) {
@@ -654,33 +751,28 @@ REGLES CRÍTIQUES:
       parts.push({ text: `Ordre del mestre: "${textInput}"` });
     }
 
-    const primaryModel = model || 'gemini-2.5-flash';
-    try {
-      const out = await requestGeminiEndpoint({ apiKey, model: primaryModel, parts });
-      return { ...out, _engine: 'gemini', _model: primaryModel };
-    } catch (err) {
-      // Automatic fallback between gemini-2.5-flash <-> gemini-2.5-flash-lite on quota/overloaded/404
-      const shouldFallback = err && (err.status === 429 || err.status === 503 || err.status === 404);
-      if (shouldFallback) {
-        const fallbackModel = primaryModel === 'gemini-2.5-flash-lite' ? 'gemini-2.5-flash' : 'gemini-2.5-flash-lite';
-        const out = await requestGeminiEndpoint({ apiKey, model: fallbackModel, parts });
-        return { ...out, _engine: 'gemini', _model: fallbackModel };
-      }
-      throw err;
+    const { data, model: usedModel } = await callGeminiWithSmartFallback({
+      apiKey,
+      preferredModel: model || DEFAULT_GEMINI_MODEL,
+      parts,
+    });
+    if (usedModel && usedModel !== model) {
+      saveVoiceConfig({ geminiModel: usedModel });
     }
+    return { ...data, _engine: 'gemini', _model: usedModel };
   }
 
-  async function testGeminiConnection(apiKey, model = 'gemini-2.5-flash') {
+  async function testGeminiConnection(apiKey, model = DEFAULT_GEMINI_MODEL) {
     const key = String(apiKey || '').trim();
     if (!key) throw new Error('Introdueix primer la clau API de Google AI Studio.');
     const t0 = Date.now();
-    const out = await requestGeminiEndpoint({
+    const { data, model: usedModel } = await callGeminiWithSmartFallback({
       apiKey: key,
-      model: model || 'gemini-2.5-flash',
+      preferredModel: model || DEFAULT_GEMINI_MODEL,
       parts: [{ text: 'Respon NOMÉS aquest JSON exacte: {"ok": true}' }],
     });
     const ms = Date.now() - t0;
-    return { ok: Boolean(out), ms, model: model || 'gemini-2.5-flash' };
+    return { ok: Boolean(data), ms, model: usedModel };
   }
 
   async function callSupabaseEdge({ supabaseClient, mode, audioBase64, mimeType, textInput, students, categories, language }) {

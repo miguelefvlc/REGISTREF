@@ -2578,7 +2578,7 @@ function updateVoiceModeIndicator() {
   if (banner) {
     if (mode === 'gemini') {
       banner.className = 'voice-engine-banner ai';
-      banner.innerHTML = `<strong>⚡ Gemini IA actiu (${escapeHtml(cfg.geminiModel || 'gemini-2.5-flash')})</strong> · Escolta directament l'àudio en valencià/castellà, reconeix els noms del teu grup i dedueix la columna en ~1-1,5s.`;
+      banner.innerHTML = `<strong>⚡ Gemini IA actiu (${escapeHtml(cfg.geminiModel || 'gemini-3.5-flash-lite')})</strong> · Escolta directament l'àudio en valencià/castellà, reconeix els noms del teu grup i dedueix la columna en ~1-1,5s.`;
     } else if (mode === 'edge') {
       banner.className = 'voice-engine-banner ai';
       banner.innerHTML = `<strong>⚡ Supabase Edge Function activa (Gemini IA)</strong> · Processament multimodal al núvol amb el teu compte.`;
@@ -2602,7 +2602,16 @@ function renderVoiceSettingsForm() {
 
   if (provEl) provEl.value = cfg.provider || 'auto';
   if (keyEl) keyEl.value = cfg.geminiApiKey || '';
-  if (modelEl) modelEl.value = cfg.geminiModel || 'gemini-2.5-flash';
+  if (modelEl) {
+    const wanted = cfg.geminiModel || 'gemini-3.5-flash-lite';
+    if (!Array.from(modelEl.options).some(o => o.value === wanted)) {
+      const opt = document.createElement('option');
+      opt.value = wanted;
+      opt.textContent = `${wanted} (detectat automàticament)`;
+      modelEl.appendChild(opt);
+    }
+    modelEl.value = wanted;
+  }
   if (langEl) langEl.value = cfg.language || 'ca-ES';
   if (autoStopEl) autoStopEl.checked = cfg.autoStopOnSilence !== false;
   if (autoEl) autoEl.checked = Boolean(cfg.autoApply);
@@ -2639,7 +2648,7 @@ async function handleTestGeminiKeyClick() {
   const resEl = document.getElementById('voiceKeyTestResult');
   const btn = document.getElementById('btnTestGeminiKey');
   const key = (keyInput ? keyInput.value : '').trim();
-  const model = (modelSelect ? modelSelect.value : 'gemini-2.5-flash');
+  const model = (modelSelect ? modelSelect.value : 'gemini-3.5-flash-lite');
 
   if (!key) {
     if (resEl) {
@@ -2659,7 +2668,17 @@ async function handleTestGeminiKeyClick() {
 
   try {
     const info = await window.VoiceAssistant.testGeminiConnection(key, model);
-    // Auto-save valid key immediately so user doesn't forget!
+    // Sync dropdown to the exact working model before auto-saving!
+    if (modelSelect && info.model) {
+      if (!Array.from(modelSelect.options).some(o => o.value === info.model)) {
+        const opt = document.createElement('option');
+        opt.value = info.model;
+        opt.textContent = `${info.model} (detectat automàticament)`;
+        modelSelect.appendChild(opt);
+      }
+      modelSelect.value = info.model;
+    }
+    // Auto-save valid key + working model immediately so user doesn't forget!
     saveVoiceSettingsForm();
     if (resEl) {
       resEl.className = 'voice-key-test-result ok';

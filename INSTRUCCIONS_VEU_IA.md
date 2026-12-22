@@ -28,7 +28,7 @@ Actiu per defecte si encara no has posat clau de Gemini. Prem **«Ordre per veu�
 ## 3. Mode Servidor Privat (Supabase Edge Function — opcional)
 Si prefereixes guardar la clau de Gemini una sola vegada al teu propi projecte de Supabase (per no haver d'introduir-la en cada dispositiu):
 
-1. Ja tens la funció preparada i optimitzada (`thinkingBudget: 0`) a `supabase/functions/voice-command/index.ts`.
+1. Ja tens la funció preparada i optimitzada (`gemini-3.5-flash-lite` amb fallback automàtic) a `supabase/functions/voice-command/index.ts`.
 2. Des del teu terminal amb Supabase CLI (o des de **Supabase Dashboard → Edge Functions → voice-command**):
    ```bash
    supabase secrets set GEMINI_API_KEY="LA_TEVA_CLAU_GEMINI"
