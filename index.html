@@ -30,7 +30,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700;800;900&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=9" />
+  <link rel="stylesheet" href="styles.css?v=10" />
   <!-- Supabase Auth & Cloud Persistence -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./config.js?v=3"></script>
@@ -167,6 +167,7 @@
               <line x1="8" y1="23" x2="16" y2="23"></line>
             </svg>
             <span id="btnVoiceCommandLabel">Ordre per veu</span>
+            <span class="voice-mode-chip" id="voiceModeChip">Local</span>
           </button>
           <button type="button" class="btn btn-outline btn-sm voice-queue-pill" id="btnVoiceOfflineQueue" style="display:none;" title="Processar àudios guardats sense connexió">
             <span id="voiceQueueCount">0</span> pendents
@@ -380,39 +381,60 @@
 
         <!-- TAB 2: ASSISTENT DE VEU & IA -->
         <div class="settings-tab-panel" id="settingsPanelVoice" style="display:none;">
-          <div class="info-callout">
-            <strong>Com funciona l'Assistent de Veu:</strong> Prem <em>Ordre per veu</em> a la classe i parla normalment (ex: <em>"Marc s'ha rigut de Pau"</em>, <em>"Falten Hugo i Lucía"</em> o <em>"Verd a Sofia per ajudar a recollir"</em>). Les dades dels alumnes s'anonimitzen (nom + inicial) abans d'enviar-se a la IA.
+          <div class="voice-engine-banner" id="voiceEngineStatusBanner">
+            <!-- Populated dynamically: shows active mode (Gemini IA vs Local) + quick setup guide -->
           </div>
 
           <div class="form-group">
-            <label for="voiceProviderSelect">Motor de reconeixement:</label>
-            <select id="voiceProviderSelect" class="form-select">
-              <option value="auto">Automàtic (IA si està configurada · sinó Mode Local gratuït)</option>
-              <option value="gemini">Gemini 2.5 Flash directe (amb clau API al dispositiu)</option>
-              <option value="edge">Supabase Edge Function (voice-command al teu servidor)</option>
-              <option value="local">Mode Local gratuït (Dictat del navegador + regles VA/ES)</option>
-            </select>
-          </div>
-
-          <div class="form-group">
-            <label for="voiceGeminiKeyInput">Clau API de Google AI Studio / Gemini (opcional — es guarda NOMÉS en aquest dispositiu):</label>
-            <input type="password" id="voiceGeminiKeyInput" class="form-input" autocomplete="off" placeholder="AIzaSy... (deixa-ho buit per usar el Mode Local gratuït)" />
-            <small class="form-help">Amb Gemini 2.5 Flash l'àudio s'entén directament fins i tot amb soroll de pati, mesclant valencià/castellà, i guarda cua offline si perds cobertura.</small>
+            <label for="voiceGeminiKeyInput">Clau API de Google AI Studio / Gemini (gratuïta amb el teu compte de Google · es guarda NOMÉS en aquest dispositiu):</label>
+            <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+              <input type="password" id="voiceGeminiKeyInput" class="form-input" style="flex:1; min-width:180px;" autocomplete="off" placeholder="AIzaSy... (enganxa aquí la teva clau de Google AI Studio)" />
+              <button type="button" class="btn btn-outline btn-sm" id="btnTestGeminiKey">Provar clau</button>
+            </div>
+            <div id="voiceKeyTestResult" class="voice-key-test-result" style="display:none;"></div>
+            <small class="form-help">
+              Entra a <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">aistudio.google.com/apikey</a> amb el teu compte de Google → <strong>Create API key</strong> (0 €, sense targeta). Entén valencià, català i castellà mesclats amb la llista anonimitzada d'alumnes en ~1-1,5s.
+            </small>
           </div>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
             <div class="form-group">
-              <label for="voiceLangSelect">Idioma principal del dictat:</label>
+              <label for="voiceProviderSelect">Motor de reconeixement:</label>
+              <select id="voiceProviderSelect" class="form-select">
+                <option value="auto">Automàtic (Gemini IA si hi ha clau · sinó Local)</option>
+                <option value="gemini">Gemini IA directe (clau en aquest dispositiu)</option>
+                <option value="edge">Supabase Edge Function (voice-command)</option>
+                <option value="local">Mode Local del navegador (sense IA)</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="voiceGeminiModelSelect">Velocitat / Model Gemini:</label>
+              <select id="voiceGeminiModelSelect" class="form-select">
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash (recomanat · alta precisió)</option>
+                <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (ultra ràpid)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.75rem;">
+            <div class="form-group">
+              <label for="voiceLangSelect">Idioma principal en parlar:</label>
               <select id="voiceLangSelect" class="form-select">
                 <option value="ca-ES">Valencià / Català (ca-ES)</option>
                 <option value="es-ES">Castellà (es-ES)</option>
               </select>
+              <small class="form-help">En Gemini IA entén tots dos alhora; en Mode Local selecciona l'idioma en què dictes.</small>
             </div>
 
-            <div class="form-group" style="display:flex; flex-direction:column; justify-content:center;">
-              <label class="checkbox-inline-label">
+            <div class="form-group" style="display:flex; flex-direction:column; gap:0.45rem; justify-content:center;">
+              <label class="checkbox-inline-label" style="margin-top:0;">
+                <input type="checkbox" id="voiceAutoStopChk" checked />
+                <span>Aturar gravació automàticament en callar (1,4s)</span>
+              </label>
+              <label class="checkbox-inline-label" style="margin-top:0;">
                 <input type="checkbox" id="voiceAutoApplyChk" />
-                <span>Aplicar automàticament sense confirmar (amb botó Desfer 6s)</span>
+                <span>Saltar finestra de confirmació si hi ha alta confiança (amb Desfer)</span>
               </label>
             </div>
           </div>
@@ -420,7 +442,7 @@
           <div class="form-group" style="padding-top:0.65rem; border-top:1px solid var(--border-light);">
             <label for="voiceTestTextInput">Provar una ordre escrita ara mateix (per al curs actiu):</label>
             <div style="display:flex; gap:0.45rem;">
-              <input type="text" id="voiceTestTextInput" class="form-input" placeholder='Ex: "Marc es riu de Pau i Sofia ha ajudat a recollir"' />
+              <input type="text" id="voiceTestTextInput" class="form-input" placeholder='Ex: "Marc es riu de Pau" o "Hugo no porta aigua"' />
               <button type="button" class="btn btn-outline" id="btnTestVoiceCommand">Provar</button>
             </div>
           </div>
@@ -507,7 +529,10 @@
   <div class="modal-backdrop" id="modalVoiceReview" aria-hidden="true">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="voiceReviewTitle">Ordres detectades per veu</h3>
+        <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <h3 id="voiceReviewTitle">Ordres detectades per veu</h3>
+          <span class="voice-engine-pill" id="voiceReviewEngineBadge">Local</span>
+        </div>
         <button type="button" class="modal-close-btn" data-close-modal="modalVoiceReview">&times;</button>
       </div>
       <div class="modal-body">
@@ -531,7 +556,7 @@
   <!-- Toast Notification Container -->
   <div class="toast-container" id="toastContainer"></div>
 
-  <script src="voice.js?v=2"></script>
-  <script src="app.js?v=6"></script>
+  <script src="voice.js?v=3"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

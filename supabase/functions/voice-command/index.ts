@@ -2,8 +2,8 @@
 // REGISTRE DIARI EF — Supabase Edge Function: voice-command
 // =========================================================================
 // Rep un àudio gravat des de la PWA + llista anonimitzada d'alumnes i categories,
-// verifica la sessió Supabase de l'usuari i usa Gemini 2.5 Flash (multimodal)
-// per retornar accions estructurades en JSON.
+// verifica la sessió Supabase de l'usuari i usa Gemini 2.5 Flash (thinkingBudget: 0)
+// per retornar accions estructurades en JSON en ~1-1,5 segons.
 //
 // Desplegament ràpid (Supabase Dashboard o CLI):
 //   supabase secrets set GEMINI_API_KEY="LA_TEVA_CLAU_GEMINI"
@@ -19,6 +19,30 @@ const corsHeaders = {
 };
 
 const GEMINI_MODEL = Deno.env.get('GEMINI_MODEL') || 'gemini-2.5-flash';
+
+async function callGemini(geminiApiKey: string, model: string, parts: Array<Record<string, unknown>>) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
+
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    responseMimeType: 'application/json',
+  };
+  if (/gemini-2\.5-flash/i.test(model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts }],
+      generationConfig,
+    }),
+  });
+  return res;
+}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -63,7 +87,6 @@ Deno.serve(async (req) => {
     const textInput = body.textInput || '';
     const students = Array.isArray(body.students) ? body.students : [];
     const categories = Array.isArray(body.categories) ? body.categories : [];
-    const practiceItems = Array.isArray(body.practiceItems) ? body.practiceItems : [];
     const language = body.language || 'ca-ES';
 
     if (!audioBase64 && !textInput) {
@@ -77,60 +100,57 @@ Deno.serve(async (req) => {
 
     if (mode === 'transcribe') {
       parts.push({
-        text: `Ets un assistent per a un mestre d'Educació Física. Transcriu de forma clara, fidel i ben puntuada el següent àudio d'observació de classe (pot estar en valencià/català o castellà, idioma preferent: ${language}). Respon NOMÉS amb un JSON: {"transcript": "..."}.`,
+        text: `Ets un assistent per a un mestre d'Educació Física a València. Transcriu de forma neta, fidel i ben puntuada aquesta observació breu (pot estar en valencià, català, castellà o mesclats; respecta l'idioma que parla el mestre i elimina crosses com "eh", "mmm"). Respon NOMÉS amb JSON: {"transcript": "..."}.`,
       });
     } else {
       const rosterText = students.map((s: { id: string; label: string }) => `- ${s.id}: ${s.label}`).join('\n');
       const catsText = categories
-        .map((c: { id: string; label: string; groupLabel: string }) => `- ${c.id} (${c.label} - ${c.groupLabel})`)
+        .map((c: { id: string; label: string; groupLabel: string }) => `- ${c.id} (${c.label} · ${c.groupLabel})`)
         .join('\n');
 
       parts.push({
-        text: `Ets l'assistent de veu intel·ligent de l'app "REGISTRE EF" d'un professor d'Educació Física.
-Escolta l'àudio (o llig el text) del mestre parlant durant la classe (pot parlar en valencià/català, castellà o mesclant-los, i pot haver-hi soroll de fons) i transforma el que diu en ordres estructurades JSON.
+        text: `Ets l'assistent de veu ultra-precís de "REGISTRE EF" per a un mestre d'Educació Física a la Comunitat Valenciana.
+Escolta l'àudio (o llig el text). El mestre pot parlar en VALENCIÀ, CATALÀ, CASTELLÀ o mesclant-los, sovint al pati/gimnàs amb soroll de fons (idioma preferent de sortida: ${language === 'es-ES' ? 'castellà' : 'valencià/català, respectant l\'idioma que parla el mestre'}).
 
-LLISTAT D'ALUMNES DE LA CLASSE ACTUAL (id: nom anonimitzat):
+ALUMNES DE LA CLASSE ACTUAL (id: nom anonimitzat):
 ${rosterText || '(Cap alumne)'}
 
-CATEGORIES DE CONDUCTA (id):
+10 CATEGORIES EXACTES (tria SEMPRE el "catId" més exacte segons el significat real):
 ${catsText}
-Guia ràpida de categories:
-- necesser: necesser, tovallola, sabó, higiene
-- endrec: ordre, vestuari, fila, guardar coses personals
-- roba: roba esportiva, samarreta, sabatilles, calçat
-- hidratacio: aigua, botella, cantimplora, hidratació
-- escalfament: escalfament, estiraments, inici sessió
-- normes: normes, regles, xiulet, parlar quan explica el mestre, interrupcions, comportament general
-- implicacio: implicació, esforç, participació, desgana, ajudar, iniciativa positiva
-- joc_net: joc net, trampes, saber perdre/guanyar, esportivitat
-- germanor: companyonia, respecte als companys, riure's d'algú, burlar-se, insultar, empènyer, ajudar un company
-- material: material esportiu, pilotes, cons, matalassos, recollir o maltractar material
 
-REGLES ESTRICTES:
-1. Un mateix àudio pot contenir UNA o MÚLTIPLES accions (ex: dues absències + un punt roig + un punt verd).
-2. Tipus d'accions possibles en l'array "actions":
-   - "mark": marcar conducta negativa ("markType": "neg", punt roig) o positiva ("markType": "pos", punt verd).
-     - Si el mestre descriu una incidència o conducta negativa (ex: "X es riu d'Y", "X no porta aigua"), és "markType": "neg".
-     - Si descriu un elogi, ajuda o conducta positiva (ex: "X ha ajudat a recollir", "punt verd a X"), és "markType": "pos".
-     - "note": escriu un motiu breu, clar i natural en el mateix idioma que parla el mestre (ex: "Es riu de Pau durant el joc").
-     - Dedueix automàticament la millor categoria ("catId") encara que el mestre no diga el nom de la columna.
-   - "absence": marcar alumne absent ("absent": true) o present ("absent": false).
-   - "unmark": llevar una marca d'una categoria ("catId").
-3. Si el nom que diu el mestre coincideix amb MÉS D'UN alumne del llistat (ex: dos "Marc"), posa el més probable en "studentId" i afegeix TOTS els ids candidats en "ambiguousIds".
-4. Si no trobes cap alumne coincident, deixa "studentId": "" i indica el nom escoltat en "spokenName".
-5. Respon ÚNICAMENT amb JSON vàlid seguint aquesta estructura exacta:
+GUIA ESTRICTA PER A ENCERTAR LA COLUMNA:
+- necesser: necesser, tovallola, sabó, higiene personal, dutxa, desodorant, canviar-se la samarreta al acabar.
+- endrec: ordre personal, vestuari, motxilla, deixar roba/coses tirades, ordre a la fila.
+- roba: roba esportiva, xandall, samarreta, pantaló, sabatilles esportives, calçat adequat, cordons deslligats, sabates de carrer o jeans.
+- hidratacio: aigua, botella, ampolla, cantimplora, no portar aigua, hidratar-se.
+- escalfament: escalfament, mobilitat, estiraments, inici de sessió, no escalfar o fer el tonto escalfant.
+- normes: disciplina i normes generals: parlar/xarrar mentre el mestre explica, interrompre, no fer cas al xiulet, cridar, no escoltar, no seguir consignes, marxar sense permís.
+- implicacio: participació, esforç i actitud en la tasca: desgana, no voler jugar/participar, tirar-se a terra, passar de l'activitat, o en positiu: esforçar-se molt, bona iniciativa, ajudar en classe.
+- joc_net: esportivitat dins el joc: fer trampes, picar-se o enfadar-se en perdre, protestar a l'àrbitre, no saber perdre/guanyar, o en positiu: reconèixer falta, felicitar el rival.
+- germanor: relació i respecte cap als companys: riure's o burlar-se d'algú, insultar, empènyer, pegar, excloure un company, barallar-se, o en positiu: animar, defendre, integrar o ajudar un company.
+- material: cura i ús del material esportiu (pilotes, cons, matalassos, xarxes, aros, cordes): xutar la pilota quan no toca, maltractar o trencar material, no recollir, o en positiu: recollir o muntar material.
+
+REGLES CRÍTIQUES:
+1. Si el mestre anomena explícitament una columna, usa SEMPRE eixa columna.
+2. ACTOR vs VÍCTIMA: En "Marc es riu de Pau", NOMÉS Marc rep la marca; Pau només apareix al motiu ("Es riu de Pau").
+3. Un àudio pot tenir UNA o MÚLTIPLES accions.
+4. Accions: "mark" ("markType": "neg"|"pos", "note": motiu breu i net sense crosses), "absence" ("absent": true|false), "unmark" ("catId").
+5. Si el nom coincideix amb MÉS D'UN alumne, posa el més probable en "studentId", TOTS en "ambiguousIds" i "confidence": "low". Si no trobes alumne, deixa "studentId": "", indica "spokenName" i "confidence": "low".
+6. "confidence": "high" | "medium" | "low".
+7. Respon NOMÉS JSON vàlid:
 {
-  "transcript": "transcripció fidel del que s'ha escoltat",
+  "transcript": "transcripció fidel",
   "actions": [
     {
       "action": "mark" | "absence" | "unmark",
-      "studentId": "id_alumne_o_buit",
-      "spokenName": "nom escoltat",
+      "studentId": "",
+      "spokenName": "",
       "ambiguousIds": [],
-      "catId": "id_categoria_si_aplica",
-      "markType": "neg" | "pos",
+      "catId": "germanor",
+      "markType": "neg",
       "absent": true,
-      "note": "motiu breu i clar"
+      "note": "",
+      "confidence": "high"
     }
   ]
 }`,
@@ -149,21 +169,11 @@ REGLES ESTRICTES:
       parts.push({ text: `Ordre del mestre: "${textInput}"` });
     }
 
-    const geminiEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      GEMINI_MODEL
-    )}:generateContent?key=${encodeURIComponent(geminiApiKey)}`;
-
-    const geminiRes = await fetch(geminiEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
+    let geminiRes = await callGemini(geminiApiKey, GEMINI_MODEL, parts);
+    if (!geminiRes.ok && (geminiRes.status === 429 || geminiRes.status === 503 || geminiRes.status === 404)) {
+      const fallback = GEMINI_MODEL === 'gemini-2.5-flash-lite' ? 'gemini-2.5-flash' : 'gemini-2.5-flash-lite';
+      geminiRes = await callGemini(geminiApiKey, fallback, parts);
+    }
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();

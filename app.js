@@ -150,7 +150,10 @@ let lastCreatedDailyMark = null; // { key, time } for 0ms single-tap Red + fast 
 let suppressNextCellClickUntil = 0;
 let pendingVoiceActions = [];
 let pendingVoiceTranscript = '';
+let pendingVoiceEngine = 'local';
 let voiceUndoSnapshot = null;
+let lastAppliedVoiceBatch = null;
+let recentlyHighlightedCells = new Set();
 let activeVoiceSession = null;
 let activeNoteDictationSession = null;
 
@@ -963,6 +966,7 @@ function renderApp() {
   }
 
   updateAccountStatusUI();
+  updateVoiceModeIndicator();
   refreshVoiceOfflineQueueBadge();
 }
 
@@ -1022,7 +1026,8 @@ function renderDailyTableBody(group, sessionObj) {
         'conduct-cell',
         cat.isLastInGroup ? 'benestar-last' : '',
         isMarked ? (isPos ? 'is-marked-pos' : 'is-marked') : '',
-        (isMarked && hasNote) ? 'has-note' : ''
+        (isMarked && hasNote) ? 'has-note' : '',
+        recentlyHighlightedCells.has(`${student.id}::${cat.id}`) ? 'cell-just-updated' : ''
       ].filter(Boolean).join(' ');
 
       const tooltipAttr = isMarked && hasNote
@@ -1368,18 +1373,30 @@ async function toggleCellNoteDictation() {
 
   const cfg = window.VoiceAssistant.loadVoiceConfig();
   const mode = window.VoiceAssistant.getActiveMode(cfg);
+  const autoStop = cfg.autoStopOnSilence !== false;
+  const activeGrp = getActiveGroup();
 
   // Prefer AI multimodal audio transcription when Gemini or Edge is configured & online
   if ((mode === 'gemini' || mode === 'edge') && navigator.onLine !== false && window.VoiceAssistant.isMediaRecorderSupported()) {
     try {
-      const recorder = window.VoiceAssistant.createAudioRecorder();
+      const recorder = window.VoiceAssistant.createAudioRecorder({
+        autoStopOnSilence: autoStop,
+        silenceMs: 1450,
+        onSilenceDetected: () => {
+          if (activeNoteDictationSession && activeNoteDictationSession.kind === 'recorder') {
+            toggleCellNoteDictation();
+          }
+        }
+      });
       await recorder.start();
       activeNoteDictationSession = { kind: 'recorder', recorder };
       if (btn) btn.classList.add('is-recording');
       if (txt) txt.textContent = 'Aturar i transcriure';
       if (st) {
         st.style.display = 'block';
-        st.textContent = '🔴 Gravant àudio... Parla i prem "Aturar i transcriure".';
+        st.textContent = autoStop
+          ? '🔴 Gravant amb Gemini IA... Parla i en callar es transcriurà sol.'
+          : '🔴 Gravant àudio... Parla i prem "Aturar i transcriure".';
       }
       return;
     } catch (err) {
@@ -1388,7 +1405,7 @@ async function toggleCellNoteDictation() {
     }
   }
 
-  // Fallback / Local mode: live Web Speech API dictation
+  // Fallback / Local mode: fast single-utterance Web Speech API dictation
   if (!window.VoiceAssistant.isSpeechRecognitionSupported()) {
     showToast('Aquest navegador no suporta dictat natiu. Configura Gemini a ⚙ Assistent de Veu.');
     return;
@@ -1398,7 +1415,8 @@ async function toggleCellNoteDictation() {
   try {
     const speech = window.VoiceAssistant.createSpeechSession({
       lang: cfg.language || 'ca-ES',
-      continuous: true,
+      continuous: false,
+      students: activeGrp ? activeGrp.students : [],
       onInterim: (live) => {
         if (!live) return;
         textarea.value = baseText ? `${baseText} ${live}` : live;
@@ -1422,7 +1440,7 @@ async function toggleCellNoteDictation() {
     if (txt) txt.textContent = 'Aturar dictat';
     if (st) {
       st.style.display = 'block';
-      st.textContent = '🔴 Escoltant... Parla ara i prem "Aturar dictat" en acabar.';
+      st.textContent = '🔴 Escoltant (Mode Local)... Parla clar i s’aturarà en acabar.';
     }
   } catch (err) {
     showToast(`No s’ha pogut iniciar el dictat: ${err.message || err}`);
@@ -1969,11 +1987,29 @@ async function startOrStopVoiceCommand() {
 
   const cfg = window.VoiceAssistant.loadVoiceConfig();
   const activeMode = window.VoiceAssistant.getActiveMode(cfg);
+  const autoStop = cfg.autoStopOnSilence !== false;
 
-  // Mode 1 & 2: Gemini AI or Supabase Edge Function (real audio recording + offline queue support)
+  // Mode 1 & 2: Gemini AI or Supabase Edge Function (24kbps audio + VAD silence auto-stop + offline queue)
   if ((activeMode === 'gemini' || activeMode === 'edge') && window.VoiceAssistant.isMediaRecorderSupported()) {
     try {
-      const recorder = window.VoiceAssistant.createAudioRecorder();
+      const recorder = window.VoiceAssistant.createAudioRecorder({
+        autoStopOnSilence: autoStop,
+        silenceMs: 1450,
+        onSpeechState: (isSpeaking, hasHeard) => {
+          const prevEl = document.getElementById('voiceRecLiveText');
+          if (!prevEl || !activeVoiceSession || activeVoiceSession.kind !== 'recorder') return;
+          if (isSpeaking) {
+            prevEl.textContent = autoStop ? '🎙️ Escoltant la teva veu... (s’enviarà sol en callar)' : '🎙️ Escoltant la teva veu...';
+          } else if (hasHeard && autoStop) {
+            prevEl.textContent = 'Silenci detectat · enviant en breu...';
+          }
+        },
+        onSilenceDetected: () => {
+          if (activeVoiceSession && activeVoiceSession.kind === 'recorder') {
+            sendActiveVoiceCommand();
+          }
+        }
+      });
       await recorder.start();
       const startedAt = Date.now();
       const timerInterval = setInterval(() => {
@@ -1985,8 +2021,10 @@ async function startOrStopVoiceCommand() {
       activeVoiceSession = { kind: 'recorder', recorder, timerInterval, groupId: group.id, sessionNum: state.activeSessionNum };
       setVoiceRecordingBanner(
         true,
-        `Gravant àudio IA... <span id="voiceRecTimer">0:00</span>`,
-        'Ex: "Marc es riu de Pau" · "Falten Hugo i Lucía" · "Verd a Sofia"'
+        `⚡ Gravant àudio IA... <span id="voiceRecTimer">0:00</span>`,
+        autoStop
+          ? 'Parla normalment (valencià/castellà) · s’enviarà automàticament en callar'
+          : 'Ex: "Marc es riu de Pau" · "Falten Hugo i Lucía" · "Verd a Sofia"'
       );
       return;
     } catch (err) {
@@ -1995,7 +2033,7 @@ async function startOrStopVoiceCommand() {
     }
   }
 
-  // Mode 3: Free Local Mode (Web Speech API + Smart Local NLP Parser)
+  // Mode 3: Improved Free Local Mode (Fast single-utterance Web Speech API + maxAlternatives=3 + Smart Local NLP)
   if (!window.VoiceAssistant.isSpeechRecognitionSupported()) {
     const typed = prompt('Aquest navegador no suporta dictat directe.\nEscriu una ordre (o configura Gemini a ⚙ Assistent de Veu):\nEx: "Marc es riu de Pau"', '');
     if (typed && typed.trim()) {
@@ -2014,7 +2052,8 @@ async function startOrStopVoiceCommand() {
 
     const speech = window.VoiceAssistant.createSpeechSession({
       lang: cfg.language || 'ca-ES',
-      continuous: true,
+      continuous: false,
+      students: group.students,
       onInterim: (txt) => {
         const prevEl = document.getElementById('voiceRecLiveText');
         if (prevEl && txt) prevEl.textContent = `"${txt}"`;
@@ -2025,15 +2064,26 @@ async function startOrStopVoiceCommand() {
         }
         cleanupActiveVoiceSession();
       },
-      onEnd: () => {}
+      onFinal: (finalTranscript) => {
+        if (!activeVoiceSession || activeVoiceSession.kind !== 'speech' || activeVoiceSession.handled) return;
+        activeVoiceSession.handled = true;
+        const sessGroup = state.groups.find(g => g.id === activeVoiceSession.groupId) || getActiveGroup();
+        cleanupActiveVoiceSession();
+        if (finalTranscript && sessGroup) {
+          runVoiceTextCommand(finalTranscript, sessGroup);
+        } else {
+          showToast('No s’ha escoltat cap ordre. Prova una altra vegada.');
+        }
+      }
     });
 
-    activeVoiceSession = { kind: 'speech', session: speech, timerInterval, groupId: group.id, sessionNum: state.activeSessionNum };
+    activeVoiceSession = { kind: 'speech', session: speech, timerInterval, groupId: group.id, sessionNum: state.activeSessionNum, handled: false };
     speech.start();
+    const langTag = (cfg.language === 'es-ES') ? 'ES' : 'VA/CA';
     setVoiceRecordingBanner(
       true,
-      `Escoltant ordre... <span id="voiceRecTimer">0:00</span>`,
-      'Parla clar i prem "Enviar" en acabar...'
+      `Escoltant (${langTag} Local)... <span id="voiceRecTimer">0:00</span>`,
+      'Parla clar (s’enviarà en acabar la frase) · Consell: activa Gemini IA en ⚙'
     );
   } catch (err) {
     cleanupActiveVoiceSession();
@@ -2043,6 +2093,7 @@ async function startOrStopVoiceCommand() {
 
 function cancelActiveVoiceCommand() {
   if (!activeVoiceSession) return;
+  activeVoiceSession.handled = true;
   try {
     if (activeVoiceSession.kind === 'recorder') activeVoiceSession.recorder.cancel();
     else if (activeVoiceSession.kind === 'speech') activeVoiceSession.session.abort();
@@ -2054,6 +2105,7 @@ function cancelActiveVoiceCommand() {
 async function sendActiveVoiceCommand() {
   if (!activeVoiceSession) return;
   const session = activeVoiceSession;
+  session.handled = true;
   if (session.timerInterval) clearInterval(session.timerInterval);
   activeVoiceSession = null;
 
@@ -2064,8 +2116,8 @@ async function sendActiveVoiceCommand() {
   }
 
   if (session.kind === 'speech') {
-    const transcript = session.session.getText();
-    session.session.stop();
+    setVoiceRecordingBanner(true, 'Tancant frase...', 'Processant ordre...');
+    const transcript = await session.session.stopAndFlush(550);
     setVoiceRecordingBanner(false);
     if (!transcript) {
       showToast('No s’ha escoltat cap ordre. Prova una altra vegada.');
@@ -2166,28 +2218,14 @@ async function runVoiceTextCommand(text, group = getActiveGroup()) {
 function handleVoiceCommandParsed(result, group = getActiveGroup()) {
   const transcript = (result && result.transcript) ? String(result.transcript).trim() : '';
   const actions = (result && Array.isArray(result.actions)) ? result.actions : [];
+  const engine = (result && result._engine) ? result._engine : 'local';
 
   if (actions.length === 0) {
     showToast(transcript ? `Escolta: "${transcript}" — Cap acció detectada.` : 'No s’ha detectat cap acció.');
     return;
   }
 
-  const cfg = window.VoiceAssistant.loadVoiceConfig();
-  const hasAnyAmbiguityOrMissing = actions.some(a =>
-    !a.studentId ||
-    !group.students.some(s => s.id === a.studentId) ||
-    (Array.isArray(a.ambiguousIds) && a.ambiguousIds.length > 1)
-  );
-
-  // Auto-apply mode (only if user opted in AND zero ambiguities)
-  if (cfg.autoApply && !hasAnyAmbiguityOrMissing) {
-    applyVoiceActionsList(actions, group, true);
-    return;
-  }
-
-  // Otherwise open crisp confirmation & disambiguation modal
-  pendingVoiceTranscript = transcript;
-  pendingVoiceActions = actions.map(a => ({
+  const normalizedActions = actions.map(a => ({
     action: (a.action === 'absence' || a.action === 'unmark') ? a.action : 'mark',
     studentId: a.studentId || '',
     spokenName: a.spokenName || '',
@@ -2195,8 +2233,27 @@ function handleVoiceCommandParsed(result, group = getActiveGroup()) {
     catId: CATEGORIES.some(c => c.id === a.catId) ? a.catId : 'normes',
     markType: a.markType === 'pos' ? 'pos' : 'neg',
     absent: a.absent !== false,
-    note: a.note || ''
+    note: a.note || '',
+    confidence: (a.confidence === 'high' || a.confidence === 'medium' || a.confidence === 'low') ? a.confidence : 'medium'
   }));
+
+  pendingVoiceTranscript = transcript;
+  pendingVoiceEngine = engine;
+  pendingVoiceActions = normalizedActions;
+
+  const cfg = window.VoiceAssistant.loadVoiceConfig();
+  const allHighConfidence = normalizedActions.every(a =>
+    a.studentId &&
+    group.students.some(s => s.id === a.studentId) &&
+    (!Array.isArray(a.ambiguousIds) || a.ambiguousIds.length <= 1) &&
+    a.confidence === 'high'
+  );
+
+  // Auto-apply mode (OFF by default so user verifies comfortably; when enabled, ONLY skips modal on 100% high confidence)
+  if (cfg.autoApply && allHighConfidence) {
+    applyVoiceActionsList(normalizedActions, group, true);
+    return;
+  }
 
   openVoiceReviewModal(group);
 }
@@ -2204,6 +2261,12 @@ function handleVoiceCommandParsed(result, group = getActiveGroup()) {
 function openVoiceReviewModal(group = getActiveGroup()) {
   const txtEl = document.getElementById('voiceReviewTranscriptText');
   if (txtEl) txtEl.textContent = pendingVoiceTranscript || '(Ordre detectada)';
+  const badgeEl = document.getElementById('voiceReviewEngineBadge');
+  if (badgeEl) {
+    const isAI = pendingVoiceEngine === 'gemini' || pendingVoiceEngine === 'edge';
+    badgeEl.textContent = isAI ? '⚡ Gemini IA' : 'Mode Local';
+    badgeEl.className = `voice-engine-pill ${isAI ? 'ai' : 'local'}`;
+  }
   renderVoiceReviewActions(group);
   openModal('modalVoiceReview');
 }
@@ -2228,6 +2291,10 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
     const isMissingStudent = !act.studentId || !group.students.some(s => s.id === act.studentId);
     const hasWarn = isAmbiguous || isMissingStudent;
 
+    const confLabel = hasWarn || act.confidence === 'low'
+      ? { text: 'Revisar', cls: 'low' }
+      : (act.confidence === 'high' ? { text: 'Alta confiança', cls: 'high' } : { text: 'Verificar columna', cls: 'medium' });
+
     const studentOptions = [
       `<option value="">— Selecciona alumne/a —</option>`,
       ...group.students.map(st => {
@@ -2244,15 +2311,21 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
       <option value="unmark" ${act.action === 'unmark' ? 'selected' : ''}>✕ Desmarcar conducta</option>
     `;
 
-    const catOptions = CATEGORIES.map(c =>
-      `<option value="${c.id}" ${c.id === act.catId ? 'selected' : ''}>${c.label} (${c.groupLabel})</option>`
-    ).join('');
-
-    const extraFieldHtml = (act.action === 'mark' || act.action === 'unmark')
+    // 1-tap category chip bar so changing a column takes a single tap on mobile!
+    const catPillsHtml = (act.action === 'mark' || act.action === 'unmark')
       ? `
         <div>
-          <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary);">Categoria:</label>
-          <select class="form-select" style="padding:0.32rem 0.5rem; font-size:0.78rem;" data-va-idx="${idx}" data-va-field="catId">${catOptions}</select>
+          <label style="font-size:0.7rem; font-weight:700; color:var(--text-secondary); display:block; margin-bottom:0.25rem;">Columna (toca per canviar ràpid):</label>
+          <div class="voice-cat-chips">
+            ${CATEGORIES.map(c => `
+              <button type="button"
+                class="voice-cat-chip ${c.group} ${c.id === act.catId ? 'active' : ''}"
+                data-va-idx="${idx}"
+                data-va-pick-cat="${c.id}">
+                ${c.label}
+              </button>
+            `).join('')}
+          </div>
         </div>
       `
       : '';
@@ -2260,7 +2333,10 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
     return `
       <div class="voice-action-card ${hasWarn ? 'has-warning' : ''}">
         <div class="voice-action-card-header">
-          <span style="font-size:0.72rem; font-weight:800; color:var(--text-secondary);">Acció #${idx + 1}</span>
+          <div style="display:flex; align-items:center; gap:0.4rem;">
+            <span style="font-size:0.72rem; font-weight:800; color:var(--text-secondary);">Acció #${idx + 1}</span>
+            <span class="voice-conf-tag ${confLabel.cls}">${confLabel.text}</span>
+          </div>
           <button type="button" class="btn btn-danger-ghost btn-sm" data-va-remove="${idx}" title="Eliminar acció">&times;</button>
         </div>
         ${isAmbiguous ? `<div class="voice-action-warning">⚠️ Hi ha més d'un alumne amb aquest nom (marcats amb ★). Confirma quin és:</div>` : ''}
@@ -2277,7 +2353,7 @@ function renderVoiceReviewActions(group = getActiveGroup()) {
           </div>
         </div>
 
-        ${extraFieldHtml}
+        ${catPillsHtml}
 
         ${act.action === 'mark' ? `
           <div>
@@ -2294,6 +2370,12 @@ function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast 
   if (!group || !Array.isArray(actions) || actions.length === 0) return;
 
   voiceUndoSnapshot = JSON.stringify(state);
+  lastAppliedVoiceBatch = {
+    transcript: pendingVoiceTranscript,
+    engine: pendingVoiceEngine,
+    actions: JSON.parse(JSON.stringify(actions)),
+    groupId: group.id
+  };
 
   const { data: sessionObj } = getCurrentDailySessionObj();
   if (!Array.isArray(sessionObj.absences)) sessionObj.absences = [];
@@ -2301,18 +2383,24 @@ function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast 
   const detectedDate = sessionObj.date || getTodayISO();
 
   let appliedCount = 0;
+  let lastSummary = '';
+  const touchedKeys = [];
 
   actions.forEach(act => {
-    if (!act.studentId || !group.students.some(s => s.id === act.studentId)) return;
+    const stObj = group.students.find(s => s.id === act.studentId);
+    if (!act.studentId || !stObj) return;
+    const firstName = String(stObj.name || '').split(/\s+/)[0] || stObj.name;
 
     if (act.action === 'absence') {
       const idx = sessionObj.absences.indexOf(act.studentId);
       if (act.absent !== false && idx === -1) {
         sessionObj.absences.push(act.studentId);
         appliedCount += 1;
+        lastSummary = `⬜ ${firstName} · Absent`;
       } else if (act.absent === false && idx !== -1) {
         sessionObj.absences.splice(idx, 1);
         appliedCount += 1;
+        lastSummary = `✓ ${firstName} · Present`;
       }
       return;
     }
@@ -2321,24 +2409,32 @@ function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast 
       if (sessionObj.marks[act.studentId] && sessionObj.marks[act.studentId][act.catId]) {
         delete sessionObj.marks[act.studentId][act.catId];
         appliedCount += 1;
+        const catObj = CATEGORIES.find(c => c.id === act.catId);
+        lastSummary = `✕ ${firstName} · ${catObj ? catObj.label : act.catId}`;
       }
       return;
     }
 
-    const catId = CATEGORIES.some(c => c.id === act.catId) ? act.catId : 'normes';
+    const catObj = CATEGORIES.find(c => c.id === act.catId) || CATEGORIES.find(c => c.id === 'normes');
+    const catId = catObj.id;
     const absIdx = sessionObj.absences.indexOf(act.studentId);
     if (absIdx !== -1) sessionObj.absences.splice(absIdx, 1);
 
     if (!sessionObj.marks[act.studentId]) sessionObj.marks[act.studentId] = {};
+    const markType = act.markType === 'pos' ? 'pos' : 'neg';
+    const noteStr = (act.note || '').trim();
     sessionObj.marks[act.studentId][catId] = [{
       id: uid('m'),
       date: detectedDate,
       sessionNum: state.activeSessionNum,
-      type: act.markType === 'pos' ? 'pos' : 'neg',
-      note: (act.note || '').trim(),
+      type: markType,
+      note: noteStr,
       createdAt: Date.now()
     }];
+    touchedKeys.push(`${act.studentId}::${catId}`);
     appliedCount += 1;
+    const shortNote = noteStr.length > 32 ? noteStr.slice(0, 32) + '…' : noteStr;
+    lastSummary = `${markType === 'pos' ? '🟢' : '🔴'} ${firstName} · ${catObj.label}${shortNote ? ` ("${shortNote}")` : ''}`;
   });
 
   if (appliedCount === 0) {
@@ -2346,12 +2442,23 @@ function applyVoiceActionsList(actions, group = getActiveGroup(), withUndoToast 
     return;
   }
 
+  // Flash updated cells visibly on the sheet for 2.2 seconds
+  touchedKeys.forEach(k => recentlyHighlightedCells.add(k));
+  if (touchedKeys.length > 0) {
+    setTimeout(() => {
+      touchedKeys.forEach(k => recentlyHighlightedCells.delete(k));
+      renderApp();
+    }, 2200);
+  }
+
   saveStateToLocal();
   closeModal('modalVoiceReview');
   renderApp();
 
-  const msg = `✓ ${appliedCount === 1 ? '1 ordre aplicada' : `${appliedCount} ordres aplicades`} per veu!`;
-  showToast(msg, 'success', withUndoToast ? undoLastVoiceBatch : undoLastVoiceBatch);
+  const msg = (appliedCount === 1 && lastSummary)
+    ? lastSummary
+    : `✓ ${appliedCount} ordres aplicades per veu!`;
+  showToast(msg, 'success', undoLastVoiceBatch, editLastVoiceBatch);
 }
 
 function undoLastVoiceBatch() {
@@ -2362,6 +2469,21 @@ function undoLastVoiceBatch() {
     saveStateToLocal();
     renderApp();
     showToast('↺ Última ordre de veu desfeta.');
+  } catch {}
+}
+
+function editLastVoiceBatch() {
+  if (!lastAppliedVoiceBatch || !voiceUndoSnapshot) return;
+  try {
+    state = JSON.parse(voiceUndoSnapshot);
+    voiceUndoSnapshot = null;
+    saveStateToLocal();
+    renderApp();
+    pendingVoiceTranscript = lastAppliedVoiceBatch.transcript || '';
+    pendingVoiceEngine = lastAppliedVoiceBatch.engine || 'local';
+    pendingVoiceActions = JSON.parse(JSON.stringify(lastAppliedVoiceBatch.actions || []));
+    const grp = state.groups.find(g => g.id === lastAppliedVoiceBatch.groupId) || getActiveGroup();
+    openVoiceReviewModal(grp);
   } catch {}
 }
 
@@ -2440,35 +2562,117 @@ window.openSettingsTab = function(tabName = 'groups') {
   openModal('modalGroups');
 };
 
+function updateVoiceModeIndicator() {
+  if (!window.VoiceAssistant) return;
+  const cfg = window.VoiceAssistant.loadVoiceConfig();
+  const mode = window.VoiceAssistant.getActiveMode(cfg);
+  const isAI = mode === 'gemini' || mode === 'edge';
+
+  const chip = document.getElementById('voiceModeChip');
+  if (chip) {
+    chip.textContent = isAI ? '⚡ IA' : 'Local';
+    chip.className = `voice-mode-chip ${isAI ? 'ai' : 'local'}`;
+  }
+
+  const banner = document.getElementById('voiceEngineStatusBanner');
+  if (banner) {
+    if (mode === 'gemini') {
+      banner.className = 'voice-engine-banner ai';
+      banner.innerHTML = `<strong>⚡ Gemini IA actiu (${escapeHtml(cfg.geminiModel || 'gemini-2.5-flash')})</strong> · Escolta directament l'àudio en valencià/castellà, reconeix els noms del teu grup i dedueix la columna en ~1-1,5s.`;
+    } else if (mode === 'edge') {
+      banner.className = 'voice-engine-banner ai';
+      banner.innerHTML = `<strong>⚡ Supabase Edge Function activa (Gemini IA)</strong> · Processament multimodal al núvol amb el teu compte.`;
+    } else {
+      banner.className = 'voice-engine-banner local';
+      banner.innerHTML = `<strong>ℹ️ Estàs en Mode Local (navegador)</strong> · Per a màxima precisió amb noms d'alumnes, valencià/castellà mesclat i columna exacta, enganxa baix la teva clau gratuïta de <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.`;
+    }
+  }
+}
+
 function renderVoiceSettingsForm() {
   if (!window.VoiceAssistant) return;
   const cfg = window.VoiceAssistant.loadVoiceConfig();
   const provEl = document.getElementById('voiceProviderSelect');
   const keyEl = document.getElementById('voiceGeminiKeyInput');
+  const modelEl = document.getElementById('voiceGeminiModelSelect');
   const langEl = document.getElementById('voiceLangSelect');
+  const autoStopEl = document.getElementById('voiceAutoStopChk');
   const autoEl = document.getElementById('voiceAutoApplyChk');
+  const testRes = document.getElementById('voiceKeyTestResult');
 
   if (provEl) provEl.value = cfg.provider || 'auto';
   if (keyEl) keyEl.value = cfg.geminiApiKey || '';
+  if (modelEl) modelEl.value = cfg.geminiModel || 'gemini-2.5-flash';
   if (langEl) langEl.value = cfg.language || 'ca-ES';
+  if (autoStopEl) autoStopEl.checked = cfg.autoStopOnSilence !== false;
   if (autoEl) autoEl.checked = Boolean(cfg.autoApply);
+  if (testRes) { testRes.style.display = 'none'; testRes.textContent = ''; }
+  updateVoiceModeIndicator();
 }
 
 function saveVoiceSettingsForm() {
   if (!window.VoiceAssistant) return;
   const provider = document.getElementById('voiceProviderSelect').value;
   const geminiApiKey = document.getElementById('voiceGeminiKeyInput').value.trim();
+  const geminiModel = document.getElementById('voiceGeminiModelSelect').value;
   const language = document.getElementById('voiceLangSelect').value;
+  const autoStopOnSilence = document.getElementById('voiceAutoStopChk').checked;
   const autoApply = document.getElementById('voiceAutoApplyChk').checked;
 
   window.VoiceAssistant.saveVoiceConfig({
     provider,
     edgeEnabled: provider === 'edge',
     geminiApiKey,
+    geminiModel,
     language,
+    autoStopOnSilence,
     autoApply
   });
+  updateVoiceModeIndicator();
   showToast('✓ Configuració de veu guardada!', 'success');
+}
+
+async function handleTestGeminiKeyClick() {
+  if (!window.VoiceAssistant) return;
+  const keyInput = document.getElementById('voiceGeminiKeyInput');
+  const modelSelect = document.getElementById('voiceGeminiModelSelect');
+  const resEl = document.getElementById('voiceKeyTestResult');
+  const btn = document.getElementById('btnTestGeminiKey');
+  const key = (keyInput ? keyInput.value : '').trim();
+  const model = (modelSelect ? modelSelect.value : 'gemini-2.5-flash');
+
+  if (!key) {
+    if (resEl) {
+      resEl.style.display = 'block';
+      resEl.className = 'voice-key-test-result error';
+      resEl.textContent = 'Enganxa primer la clau API (comença per AIzaSy...)';
+    }
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Provant...'; }
+  if (resEl) {
+    resEl.style.display = 'block';
+    resEl.className = 'voice-key-test-result';
+    resEl.textContent = 'Connectant amb Gemini...';
+  }
+
+  try {
+    const info = await window.VoiceAssistant.testGeminiConnection(key, model);
+    // Auto-save valid key immediately so user doesn't forget!
+    saveVoiceSettingsForm();
+    if (resEl) {
+      resEl.className = 'voice-key-test-result ok';
+      resEl.textContent = `✓ Connexió correcta amb ${info.model} (${info.ms} ms) · Clau guardada!`;
+    }
+  } catch (err) {
+    if (resEl) {
+      resEl.className = 'voice-key-test-result error';
+      resEl.textContent = `✕ Error: ${err.message || err}`;
+    }
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Provar clau'; }
+  }
 }
 
 function exportBackupJson() {
@@ -2536,7 +2740,7 @@ function closeModal(modalId) {
   }
 }
 
-function showToast(message, type = 'info', undoCallback = null) {
+function showToast(message, type = 'info', undoCallback = null, editCallback = null) {
   const container = document.getElementById('toastContainer');
   const toast = document.createElement('div');
   toast.className = `toast-msg ${type}`;
@@ -2544,6 +2748,18 @@ function showToast(message, type = 'info', undoCallback = null) {
   const span = document.createElement('span');
   span.textContent = message;
   toast.appendChild(span);
+
+  if (typeof editCallback === 'function') {
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'toast-undo-btn';
+    editBtn.textContent = '✎ Editar';
+    editBtn.addEventListener('click', () => {
+      editCallback();
+      toast.remove();
+    });
+    toast.appendChild(editBtn);
+  }
 
   if (typeof undoCallback === 'function') {
     const undoBtn = document.createElement('button');
@@ -2560,7 +2776,7 @@ function showToast(message, type = 'info', undoCallback = null) {
   container.appendChild(toast);
   setTimeout(() => {
     toast.remove();
-  }, undoCallback ? 6000 : 3200);
+  }, (undoCallback || editCallback) ? 6500 : 3200);
 }
 
 function escapeHtml(str) {
@@ -2700,6 +2916,16 @@ function initEventListeners() {
   });
 
   document.getElementById('voiceReviewActionsList').addEventListener('click', (e) => {
+    const pickCatBtn = e.target.closest('[data-va-pick-cat][data-va-idx]');
+    if (pickCatBtn) {
+      const idx = Number(pickCatBtn.getAttribute('data-va-idx'));
+      const newCat = pickCatBtn.getAttribute('data-va-pick-cat');
+      if (pendingVoiceActions[idx] && newCat) {
+        pendingVoiceActions[idx].catId = newCat;
+        renderVoiceReviewActions(getActiveGroup());
+      }
+      return;
+    }
     const rmBtn = e.target.closest('[data-va-remove]');
     if (!rmBtn) return;
     const idx = Number(rmBtn.getAttribute('data-va-remove'));
@@ -2740,6 +2966,7 @@ function initEventListeners() {
   });
 
   document.getElementById('btnSaveVoiceSettings').addEventListener('click', saveVoiceSettingsForm);
+  document.getElementById('btnTestGeminiKey').addEventListener('click', handleTestGeminiKeyClick);
   document.getElementById('btnTestVoiceCommand').addEventListener('click', async () => {
     const input = document.getElementById('voiceTestTextInput');
     const txt = (input.value || '').trim();

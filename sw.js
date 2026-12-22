@@ -1,5 +1,5 @@
 // Service worker: makes REGISTRE EF installable as a full-screen standalone PWA and usable offline.
-const CACHE = 'registre-ef-cache-v14';
+const CACHE = 'registre-ef-cache-v15';
 const PRECACHE = [
   './',
   './index.html',

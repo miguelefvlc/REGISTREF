@@ -1711,8 +1711,173 @@ body {
   color: #b45309;
 }
 
+/* Voice Mode Chip on Main Button */
+.voice-mode-chip {
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.1rem 0.36rem;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  line-height: 1.25;
+}
+
+.voice-mode-chip.ai {
+  background: #10b981;
+  color: #ffffff;
+}
+
+/* Active Voice Engine Status Banner in Settings */
+.voice-engine-banner {
+  border-radius: var(--radius-md);
+  padding: 0.65rem 0.8rem;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  margin-bottom: 0.85rem;
+  border: 1px solid var(--border-grid);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.voice-engine-banner.ai {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.voice-engine-banner.local {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.voice-engine-banner a,
+.form-help a {
+  color: var(--accent-blue);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.voice-key-test-result {
+  font-size: 0.72rem;
+  font-weight: 700;
+  margin-top: 0.35rem;
+  padding: 0.28rem 0.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.voice-key-test-result.ok {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.voice-key-test-result.error {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+/* Voice Review Modal: Engine Pill, Confidence Tag & 1-Tap Category Chips */
+.voice-engine-pill {
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 0.14rem 0.48rem;
+  border-radius: 99px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-medium);
+  color: var(--text-secondary);
+}
+
+.voice-engine-pill.ai {
+  background: #d1fae5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.voice-conf-tag {
+  font-size: 0.63rem;
+  font-weight: 800;
+  padding: 0.1rem 0.42rem;
+  border-radius: 99px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.voice-conf-tag.high {
+  background: #d1fae5;
+  color: #047857;
+}
+
+.voice-conf-tag.medium {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.voice-conf-tag.low {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.voice-cat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+}
+
+.voice-cat-chip {
+  font-family: inherit;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  padding: 0.22rem 0.46rem;
+  border-radius: 5px;
+  border: 1px solid var(--border-medium);
+  background: #ffffff;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.voice-cat-chip.benestar:hover {
+  background: #f0f9ff;
+  border-color: #38bdf8;
+  color: #0369a1;
+}
+
+.voice-cat-chip.actitud:hover {
+  background: #fffbeb;
+  border-color: #fbbf24;
+  color: #92400e;
+}
+
+.voice-cat-chip.benestar.active {
+  background: #0284c7;
+  border-color: #0284c7;
+  color: #ffffff;
+}
+
+.voice-cat-chip.actitud.active {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+
+/* Subtle highlight pulse when a cell is updated via voice */
+@keyframes voiceCellPulse {
+  0% { box-shadow: inset 0 0 0 3px #0f172a; }
+  50% { box-shadow: inset 0 0 0 2px #facc15; }
+  100% { box-shadow: inset 0 0 0 0 transparent; }
+}
+
+.conduct-cell.cell-just-updated {
+  animation: voiceCellPulse 1.1s ease-in-out 2;
+}
+
 /* ==========================================================================
-   SETTINGS MODAL TABS & RANGES CONFIGURATION
+   SETTINGS MODAL TABS
    ========================================================================== */
 .settings-tabs {
   display: flex;
